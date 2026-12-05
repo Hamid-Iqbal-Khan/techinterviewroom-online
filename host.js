@@ -32,7 +32,7 @@ const PROMPTS = {
 export function planItemFromBank(q) {
   if (q.track === 'sql') return { id: q.id, type: 'coding', track: 'sql', category: 'SQL', title: q.question, prompt: q.prompt, language: 'sql', reference: q.answer, followUps: q.followUps || [] };
   const type = q.track === 'coding' ? 'coding' : 'qa';
-  return { id: q.id, type, track: q.track, category: q.category, title: q.question, prompt: PROMPTS[q.track] || PROMPTS.concepts, language: null, reference: q.answer, followUps: q.followUps || [] };
+  return { id: q.id, type, track: q.track, category: q.category, title: q.question, prompt: PROMPTS[q.track] || PROMPTS.concepts, language: null, reference: (q.definition ? `**Definition:** ${q.definition}\n\n` : '') + q.answer, followUps: q.followUps || [] };
 }
 const kindTag = p => (p.track === 'sql' ? ['sql', 'SQL'] : p.type === 'coding' ? ['coding', 'CODING'] : p.track === 'design' ? ['design', 'DESIGN'] : ['', 'Q&A']);
 
