@@ -63,7 +63,7 @@ a { color: var(--primary); }
   position: sticky; top: 0; z-index: 5;
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 900; letter-spacing: -0.3px; text-decoration: none; color: inherit; }
-.brand-mark { width: 30px; height: 30px; border-radius: 9px; background: var(--primary); display: grid; place-items: center; font-size: 13px; color: #fff; }
+.brand-mark { width: 30px; height: 30px; border-radius: 9px; background: var(--primary); display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; }
 .topbar .spacer { flex: 1; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .pill.dark { background: #ffffff1a; color: var(--hero-text); }

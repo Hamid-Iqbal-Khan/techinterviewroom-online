@@ -34,7 +34,7 @@ export function modal(html, cls = '') {
 export const closeModal = () => ($('#modal-root').innerHTML = '');
 export const topbar = (right = '') => `
   <header class="topbar">
-    <a class="brand" href="./"><span class="brand-mark">IP</span><span>InterviewPrep <span style="opacity:.7;font-weight:700">Live</span></span></a>
+    <a class="brand" href="./"><span class="brand-mark">TIR</span><span>Tech Interview Room <span style="opacity:.7;font-weight:700">Live</span></span></a>
     <span class="spacer"></span>${right}
   </header>`;
 
