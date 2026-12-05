@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tech Interview Room · Live coding interviews with screen protection</title>
+<meta name="description" content="Run live technical interviews in the browser: share a link, code in 11 languages with Run for Python, JavaScript and SQL, a shared whiteboard, built-in video or Teams/Zoom/Meet, screen-switch protection, scorecard and report." />
+<link rel="canonical" href="https://techinterviewroom.online/" />
+<meta property="og:title" content="Tech Interview Room · Live coding interviews with screen protection" />
+<meta property="og:description" content="Run live technical interviews in the browser: share a link, code in 11 languages with Run for Python, JavaScript and SQL, a shared whiteboard, built-in video or Teams/Zoom/Meet, screen-switch protection, scorecard and report." />
+<meta property="og:url" content="https://techinterviewroom.online/" />
+<meta property="og:type" content="website" />
+
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%236B5BE2'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='white' font-family='Arial' font-weight='700'%3EIP%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" />
+  <link rel="stylesheet" href="./vendor/codemirror.css" />
+  <link rel="stylesheet" href="./vendor/material-darker.css" />
+  <link rel="stylesheet" href="./live.css" />
+</head>
+<body>
+  <div id="app" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" aria-live="assertive"></div>
+  <!-- CodeMirror 5 and PeerJS are copied from node_modules by scripts/build-web.mjs, so the room needs no CDN -->
+  <script src="./vendor/codemirror.js"></script>
+  <script src="./vendor/clike.js"></script>
+  <script src="./vendor/python.js"></script>
+  <script src="./vendor/javascript.js"></script>
+  <script src="./vendor/go.js"></script>
+  <script src="./vendor/swift.js"></script>
+  <script src="./vendor/sql.js"></script>
+  <script src="./vendor/closebrackets.js"></script>
+  <script src="./vendor/matchbrackets.js"></script>
+  <script src="./vendor/peerjs.min.js"></script>
+  <script type="module" src="./live.js"></script>
+</body>
+</html>
