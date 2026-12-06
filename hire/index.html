@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Post a job · Tech Interview Room</title>
+<meta name="description" content="Hiring developers? Show your job opening to candidates who are actively preparing for Java, Spring Boot, frontend, data and AI interviews." />
+<link rel="canonical" href="https://techinterviewroom.com/hire/" />
+<style>
+  :root { --bg: #f6f7fb; --card: #fff; --text: #171a2c; --muted: #5b6075; --line: #dfe1ec; --brand: #6b5be2; --err: #c62f45; --ok: #1d8a5a; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1020; --card: #171a2c; --text: #e7e8f2; --muted: #a3a7bd; --line: #2a2d45; --brand: #9d90ff; --err: #ff7b8e; --ok: #5bd29b; } }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); margin: 0; }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 64px; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 28px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } aside { order: -1; } }
+  a { color: var(--brand); font-weight: 700; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 6px 0 4px; } h2 { font-size: 17px; margin: 22px 0 10px; }
+  .muted { color: var(--muted); }
+  form, .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  .full { grid-column: 1 / -1; }
+  label { display: block; font-size: 13px; font-weight: 800; margin-bottom: 4px; }
+  label small { font-weight: 500; color: var(--muted); }
+  input, select, textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--brand); }
+  textarea { min-height: 92px; resize: vertical; }
+  .error { color: var(--err); font-size: 13px; font-weight: 700; margin-top: 4px; min-height: 0; }
+  [aria-invalid="true"] { border-color: var(--err); }
+  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; font-weight: 500; }
+  .check input { width: auto; margin-top: 4px; }
+  button { font: inherit; font-weight: 900; border: 0; border-radius: 12px; padding: 13px 22px; background: var(--brand); color: #fff; cursor: pointer; }
+  button[disabled] { opacity: .6; cursor: progress; }
+  .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+  .banner { border-radius: 12px; padding: 14px 16px; font-weight: 700; margin-bottom: 16px; }
+  .banner.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+  .banner.bad { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
+  .preview { border: 1.5px solid var(--line); border-radius: 16px; padding: 16px; background: var(--card); }
+  .preview .eyebrow { font-size: 10px; font-weight: 900; letter-spacing: 1px; color: var(--muted); }
+  .preview .role { font-size: 16px; font-weight: 900; margin-top: 4px; }
+  .preview .company { color: var(--brand); font-weight: 800; font-size: 14px; }
+  .preview .meta { color: var(--muted); font-size: 12px; }
+  .preview .desc { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .preview .apply { color: var(--brand); font-weight: 900; font-size: 13px; margin-top: 6px; }
+  ol { padding-left: 20px; margin: 6px 0; } li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <p><a href="/">← Tech Interview Room</a></p>
+    <h1>Post a job</h1>
+    <p class="muted">Show your opening beside the practice questions on techinterviewroom.com, to candidates who are preparing for interviews right now.</p>
+
+    <div id="banner" class="banner" hidden role="status" aria-live="polite"></div>
+
+    <form id="form" novalidate>
+      <h2 style="margin-top:0">The job</h2>
+      <div class="grid">
+        <div><label for="company">Company name</label><input id="company" name="company" maxlength="80" autocomplete="organization" required /><div class="error" data-for="company"></div></div>
+        <div><label for="role">Job title</label><input id="role" name="role" maxlength="80" placeholder="Senior Java Developer" required /><div class="error" data-for="role"></div></div>
+        <div><label for="location">Location</label><input id="location" name="location" maxlength="80" placeholder="Bengaluru" required /><div class="error" data-for="location"></div></div>
+        <div><label for="workMode">Work mode</label>
+          <select id="workMode" name="workMode" required><option value="">Choose…</option><option>On-site</option><option>Hybrid</option><option>Remote</option></select>
+          <div class="error" data-for="workMode"></div></div>
+        <div><label for="experience">Experience</label><input id="experience" name="experience" maxlength="40" placeholder="4-7 years" required /><div class="error" data-for="experience"></div></div>
+        <div><label for="salary">Salary <small>(optional)</small></label><input id="salary" name="salary" maxlength="40" placeholder="₹25-35 LPA" /><div class="error" data-for="salary"></div></div>
+        <div class="full"><label for="skills">Key skills <small>(optional, comma separated)</small></label><input id="skills" name="skills" maxlength="120" placeholder="Java, Spring Boot, Kafka, AWS" /><div class="error" data-for="skills"></div></div>
+        <div class="full"><label for="description">Short description <small>(20-300 characters)</small></label><textarea id="description" name="description" maxlength="300" required></textarea><div class="error" data-for="description"></div></div>
+        <div class="full"><label for="applyUrl">Where candidates apply <small>(https:// link to your careers page or job post)</small></label><input id="applyUrl" name="applyUrl" type="url" inputmode="url" maxlength="300" placeholder="https://careers.example.com/jobs/123" required /><div class="error" data-for="applyUrl"></div></div>
+      </div>
+
+      <h2>Your details <small class="muted" style="font-weight:500">(not shown publicly)</small></h2>
+      <div class="grid">
+        <div><label for="contactName">Your name</label><input id="contactName" name="contactName" maxlength="80" autocomplete="name" required /><div class="error" data-for="contactName"></div></div>
+        <div><label for="contactEmail">Work email</label><input id="contactEmail" name="contactEmail" type="email" autocomplete="email" maxlength="254" required /><div class="error" data-for="contactEmail"></div></div>
+        <div><label for="contactPhone">Mobile number</label><input id="contactPhone" name="contactPhone" type="tel" autocomplete="tel" maxlength="20" placeholder="+91 98765 43210" required /><div class="error" data-for="contactPhone"></div></div>
+        <div><label for="companyWebsite">Company website <small>(optional)</small></label><input id="companyWebsite" name="companyWebsite" type="url" maxlength="300" placeholder="https://example.com" /><div class="error" data-for="companyWebsite"></div></div>
+        <div class="hp" aria-hidden="true"><label for="website2">Leave this empty</label><input id="website2" name="website2" tabindex="-1" autocomplete="off" /></div>
+        <div class="full">
+          <label class="check"><input id="agree" name="agree" type="checkbox" required />
+            <span>This is a genuine opening at the company named above, and I agree that Tech Interview Room may review it and store my contact details as described in the <a href="/privacy/" target="_blank" rel="noopener">privacy notice</a>.</span></label>
+          <div class="error" data-for="agree"></div>
+        </div>
+      </div>
+      <p style="margin:20px 0 0"><button id="submit" type="submit">Submit for review</button></p>
+    </form>
+  </section>
+
+  <aside>
+    <div class="panel">
+      <h2 style="margin-top:0">How it works</h2>
+      <ol>
+        <li>Fill in the form.</li>
+        <li>We check the opening is genuine (usually within one working day). We may contact you.</li>
+        <li>Once approved, your ad shows in the side columns of techinterviewroom.com on desktop for 30 days.</li>
+      </ol>
+      <h2>Preview</h2>
+      <div class="preview" aria-label="Ad preview">
+        <div class="eyebrow">SPONSORED · HIRING</div>
+        <div class="role" id="p-role">Your job title</div>
+        <div class="company" id="p-company">Your company</div>
+        <div class="meta" id="p-meta">📍 Location · Work mode</div>
+        <div class="meta" id="p-exp">🧭 Experience</div>
+        <div class="desc" id="p-desc">A short description of the role.</div>
+        <div class="apply">Apply →</div>
+      </div>
+      <p class="muted" style="font-size:13px">Questions? <a href="mailto:hire@techinterviewroom.com">hire@techinterviewroom.com</a></p>
+    </div>
+  </aside>
+</main>
+<script type="module" src="./hire.js"></script>
+</body>
+</html>
