@@ -65,6 +65,7 @@ function landing(profile, open) {
         </ol>
         <p class="faint">A browser detects leaving the page, not a second device. Keep the camera on in your video call as well.</p>
       </div>
+      <p class="faint" style="text-align:center;margin:24px 0 8px">Questions or feedback? <a href="mailto:contact@techinterviewroom.com">contact@techinterviewroom.com</a> · <a href="/hire/">Hiring? Post a job</a> · <a href="/privacy/">Privacy</a></p>
     </main>`;
   $('#join-go').onclick = () => {
     const v = $('#join-link').value.trim();
