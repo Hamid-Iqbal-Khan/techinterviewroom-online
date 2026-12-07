@@ -6,7 +6,9 @@ import {
   $, $$, app, clock, closeModal, debounce, duration, editor, esc, inviteUrl, md, modal, now, peerOptions, randomId,
   requirePeer, store, tabs, toast, topbar,
 } from './util.js';
-import { acquire, attach, audioTrack, setOverlay, videoPanelHtml, videoTrack } from './media.js';
+import { acquire, attach, audioTrack, setOverlay, videoPanelHtml } from './media.js';
+import { PROJECT_QUESTIONS, TEMPLATES, templateOf } from './project-templates.js';
+import { analyzeSpring, cloneFiles, downloadProject, previewPane, ProjectEditor, projectFolderName, springReportHtml } from './project.js';
 import { Whiteboard } from './whiteboard.js';
 
 // ---------------------------------------------------------------- question bank
@@ -18,7 +20,7 @@ async function loadBank() {
     const res = await fetch('./questions.json', { cache: 'force-cache' });
     if (res.ok) app = await res.json();
   } catch { /* offline: SQL questions and custom ones still work */ }
-  bankCache = [...app, ...SQL_QUESTIONS];
+  bankCache = [...app, ...SQL_QUESTIONS, ...PROJECT_QUESTIONS.map(q => ({ ...q, track: 'project' }))];
   return bankCache;
 }
 
@@ -30,11 +32,80 @@ const PROMPTS = {
   ai: 'Explain the concept and trade-offs out loud; sketch code or formulas in the editor where helpful. Mention how you would evaluate it.',
 };
 export function planItemFromBank(q) {
+  if (q.track === 'project') return { id: q.id, type: 'project', track: 'project', category: q.category, title: q.question, prompt: q.prompt, language: null, template: q.template, reference: q.answer, followUps: [] };
   if (q.track === 'sql') return { id: q.id, type: 'coding', track: 'sql', category: 'SQL', title: q.question, prompt: q.prompt, language: 'sql', reference: q.answer, followUps: q.followUps || [] };
   const type = q.track === 'coding' ? 'coding' : 'qa';
   return { id: q.id, type, track: q.track, category: q.category, title: q.question, prompt: PROMPTS[q.track] || PROMPTS.concepts, language: null, reference: (q.definition ? `**Definition:** ${q.definition}\n\n` : '') + q.answer, followUps: q.followUps || [] };
 }
-const kindTag = p => (p.track === 'sql' ? ['sql', 'SQL'] : p.type === 'coding' ? ['coding', 'CODING'] : p.track === 'design' ? ['design', 'DESIGN'] : ['', 'Q&A']);
+const kindTag = p => (p.type === 'project' ? ['project', `PROJECT · ${templateOf(p.template).short.toUpperCase()}`] : p.track === 'sql' ? ['sql', 'SQL'] : p.type === 'coding' ? ['coding', 'CODING'] : p.track === 'design' ? ['design', 'DESIGN'] : ['', 'Q&A']);
+
+// ---------------------------------------------------------------- question picker (setup page and live console)
+const TRACKS = [['all', 'All'], ['concepts', 'Backend'], ['coding', 'Coding'], ['sql', 'SQL'], ['design', 'System design'], ['project', 'Projects'], ['frontend', 'Frontend'], ['data', 'Data'], ['ai', 'AI/ML']];
+function bankHtml() {
+  return `<div class="seg" data-bank-track>${TRACKS.map(([k, l], i) => `<button data-t="${k}" class="${i ? '' : 'on'}">${l}</button>`).join('')}</div>
+    <input class="input" data-bank-search placeholder="Search, e.g. kafka, two pointers, spring boot" aria-label="Search the question bank" />
+    <div class="bank-list" data-bank-list><p class="faint" style="padding:12px">Loading questions…</p></div>`;
+}
+function customHtml() {
+  return `<div class="seg" data-c-type><button data-t="qa" class="on">Q&amp;A</button><button data-t="coding">Coding</button><button data-t="sql">SQL</button><button data-t="design">System design</button><button data-t="project">Project</button></div>
+    <label class="field hidden" data-c-tplwrap>Starter project<select class="input" data-c-tpl>${Object.values(TEMPLATES).map(t => `<option value="${t.id}">${esc(t.label)}</option>`).join('')}</select></label>
+    <label class="field">Question<input class="input" data-c-title placeholder="e.g. Reverse a linked list in place" /></label>
+    <label class="field">Details for the candidate<textarea class="input" data-c-prompt placeholder="Constraints, examples, what you expect"></textarea></label>`;
+}
+/** Wires a bank list inside root. inPlan(id) marks added items; onAdd(item, sendNow) adds one. */
+function bindBank(root, bank, inPlan, onAdd, { sendButtons = false } = {}) {
+  let track = 'all';
+  const render = () => {
+    const words = $('[data-bank-search]', root).value.toLowerCase().split(/\s+/).filter(Boolean);
+    const items = bank
+      .filter(q => track === 'all' || q.track === track)
+      .filter(q => words.every(w => (q.question + ' ' + q.category).toLowerCase().includes(w)))
+      .slice(0, 150);
+    $('[data-bank-list]', root).innerHTML = items.length
+      ? items.map(q => {
+          const [cls] = kindTag(planItemFromBank(q));
+          const added = inPlan(q.id);
+          return `<div class="bank-item"><span class="q"><span class="tag ${cls}">${esc(q.category)}</span>${esc(q.question)}</span>
+          <button class="btn small ${added ? '' : 'primary'}" data-add="${esc(q.id)}" ${added ? 'disabled' : ''}>${added ? 'Added' : '+ Add'}</button>
+          ${sendButtons && !added ? `<button class="btn small" data-addsend="${esc(q.id)}" title="Add to the plan and send it now">Send now</button>` : ''}</div>`;
+        }).join('')
+      : `<p class="faint" style="padding:12px">No matches.</p>`;
+    $$('[data-add]', root).forEach(b => (b.onclick = () => { onAdd(planItemFromBank(bank.find(q => q.id === b.dataset.add)), false); render(); }));
+    $$('[data-addsend]', root).forEach(b => (b.onclick = () => { onAdd(planItemFromBank(bank.find(q => q.id === b.dataset.addsend)), true); render(); }));
+  };
+  $('[data-bank-search]', root).oninput = render;
+  $$('[data-bank-track] button', root).forEach(b => (b.onclick = () => { track = b.dataset.t; $$('[data-bank-track] button', root).forEach(x => x.classList.toggle('on', x === b)); render(); }));
+  render();
+  return render;
+}
+/** Wires the "write your own" form inside root; returns read() → plan item or null (with a toast). */
+function bindCustom(root) {
+  let ctype = 'qa';
+  $$('[data-c-type] button', root).forEach(b => (b.onclick = () => {
+    ctype = b.dataset.t;
+    $$('[data-c-type] button', root).forEach(x => x.classList.toggle('on', x === b));
+    $('[data-c-tplwrap]', root).classList.toggle('hidden', ctype !== 'project');
+    $('[data-c-title]', root).placeholder = ctype === 'project' ? 'e.g. Add a DELETE endpoint with 404 handling' : 'e.g. Reverse a linked list in place';
+  }));
+  return () => {
+    const title = $('[data-c-title]', root).value.trim();
+    if (!title) { toast('Write the question first.'); return null; }
+    const details = $('[data-c-prompt]', root).value.trim();
+    let item;
+    if (ctype === 'project') {
+      const t = templateOf($('[data-c-tpl]', root).value);
+      item = { id: 'custom-' + now(), type: 'project', track: 'project', category: t.short, title, template: t.id, language: null, reference: '', followUps: [],
+        prompt: details || (t.kind === 'backend' ? 'Work in the project files. The room checks the structure and lists your endpoints.' : 'Work in the project files and use ▶ Run preview to see the result.') };
+    } else {
+      const track = ctype === 'qa' ? 'concepts' : ctype;
+      item = { id: 'custom-' + now(), type: ctype === 'coding' || ctype === 'sql' ? 'coding' : 'qa', track, category: 'Custom', title,
+        prompt: details || (ctype === 'sql' ? 'Write the query against the sample database.' : PROMPTS[track] || PROMPTS.concepts),
+        language: ctype === 'sql' ? 'sql' : null, reference: '', followUps: [] };
+    }
+    $('[data-c-title]', root).value = $('[data-c-prompt]', root).value = '';
+    return item;
+  };
+}
 
 // ---------------------------------------------------------------- setup
 export async function hostSetup() {
@@ -46,7 +117,7 @@ export async function hostSetup() {
     `<main class="page">
       <div class="eyebrow">Step 1 of 2 · Set up the interview</div>
       <h1>Plan your interview</h1>
-      <p class="lead">Mix Q&amp;A, coding, SQL and system design. Set the screen rules, then create the room and share the link.</p>
+      <p class="lead">Mix Q&amp;A, coding, SQL, system design and projects (Spring Boot, React, Vue, HTML/CSS/JS). Questions are optional here: you can also add and send them during the interview.</p>
       <div class="grid2">
         <div class="stack">
           <div class="card stack">
@@ -86,21 +157,17 @@ export async function hostSetup() {
             <div class="row" style="justify-content:space-between"><h2 style="margin:0">Interview plan</h2><span id="plan-count" class="pill neutral"></span></div>
             <div id="plan" style="margin-top:12px"></div>
             <button id="create" class="btn primary big" style="width:100%;margin-top:14px">Create room and get the link →</button>
+            <p class="faint" style="margin:8px 0 0;text-align:center">No questions yet? That's fine: add and send them any time during the interview.</p>
           </div>
         </div>
         <div class="stack">
-          <div class="card">
+          <div class="card" id="bank-card">
             <h2>Question bank</h2>
-            <div class="seg" id="bank-track">
-              <button data-t="all" class="on">All</button><button data-t="concepts">Backend</button><button data-t="coding">Coding</button><button data-t="sql">SQL</button><button data-t="design">System design</button><button data-t="frontend">Frontend</button><button data-t="data">Data</button><button data-t="ai">AI/ML</button></div>
-            <input id="bank-search" class="input" placeholder="Search, e.g. kafka, two pointers, salary" aria-label="Search the question bank" />
-            <div id="bank" class="bank-list"><p class="faint" style="padding:12px">Loading questions…</p></div>
+            ${bankHtml()}
           </div>
-          <div class="card stack">
+          <div class="card stack" id="custom-card">
             <h2>Add your own question</h2>
-            <div class="seg" id="c-type"><button data-t="qa" class="on">Q&amp;A</button><button data-t="coding">Coding</button><button data-t="sql">SQL</button><button data-t="design">System design</button></div>
-            <label class="field">Question<input id="c-title" class="input" placeholder="e.g. Reverse a linked list in place" /></label>
-            <label class="field">Details for the candidate<textarea id="c-prompt" class="input" placeholder="Constraints, examples, what you expect"></textarea></label>
+            ${customHtml()}
             <button id="c-add" class="btn">+ Add to plan</button>
           </div>
         </div>
@@ -127,7 +194,6 @@ export async function hostSetup() {
 
   const renderPlan = () => {
     $('#plan-count').textContent = `${draft.plan.length} question${draft.plan.length === 1 ? '' : 's'}`;
-    $('#create').disabled = draft.plan.length === 0;
     $('#plan').innerHTML = draft.plan.length
       ? draft.plan.map((p, i) => {
           const [cls, label] = kindTag(p);
@@ -135,43 +201,17 @@ export async function hostSetup() {
           <button class="btn small ghost" data-up="${i}" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
           <button class="btn small ghost" data-rm="${i}" title="Remove">✕</button></div>`;
         }).join('')
-      : `<p class="muted">No questions yet. Add some from the bank or write your own.</p>`;
+      : `<p class="muted">No questions yet. Add some now, or create the room and add them during the interview.</p>`;
     $$('[data-rm]').forEach(b => (b.onclick = () => { draft.plan.splice(Number(b.dataset.rm), 1); save(); renderPlan(); renderBank(); }));
     $$('[data-up]').forEach(b => (b.onclick = () => { const i = Number(b.dataset.up); [draft.plan[i - 1], draft.plan[i]] = [draft.plan[i], draft.plan[i - 1]]; save(); renderPlan(); }));
   };
-  let track = 'all';
   const bank = await loadBank();
-  const renderBank = () => {
-    const words = $('#bank-search').value.toLowerCase().split(/\s+/).filter(Boolean);
-    const items = bank
-      .filter(q => track === 'all' || q.track === track)
-      .filter(q => words.every(w => (q.question + ' ' + q.category).toLowerCase().includes(w)))
-      .slice(0, 150);
-    const inPlan = new Set(draft.plan.map(p => p.id));
-    $('#bank').innerHTML = items.length
-      ? items.map(q => {
-          const [cls] = kindTag(planItemFromBank(q));
-          return `<div class="bank-item"><span class="q"><span class="tag ${cls}">${esc(q.category)}</span>${esc(q.question)}</span>
-          <button class="btn small ${inPlan.has(q.id) ? '' : 'primary'}" data-add="${esc(q.id)}" ${inPlan.has(q.id) ? 'disabled' : ''}>${inPlan.has(q.id) ? 'Added' : '+ Add'}</button></div>`;
-        }).join('')
-      : `<p class="faint" style="padding:12px">No matches.</p>`;
-    $$('[data-add]').forEach(b => (b.onclick = () => { draft.plan.push(planItemFromBank(bank.find(q => q.id === b.dataset.add))); save(); renderPlan(); renderBank(); }));
-  };
-  $('#bank-search').oninput = renderBank;
-  $$('#bank-track button').forEach(b => (b.onclick = () => { track = b.dataset.t; $$('#bank-track button').forEach(x => x.classList.toggle('on', x === b)); renderBank(); }));
-
-  let ctype = 'qa';
-  $$('#c-type button').forEach(b => (b.onclick = () => { ctype = b.dataset.t; $$('#c-type button').forEach(x => x.classList.toggle('on', x === b)); }));
+  const renderBank = bindBank($('#bank-card'), bank, id => draft.plan.some(p => p.id === id), item => { draft.plan.push(item); save(); renderPlan(); });
+  const readCustom = bindCustom($('#custom-card'));
   $('#c-add').onclick = () => {
-    const title = $('#c-title').value.trim();
-    if (!title) return toast('Write the question first.');
-    const track = ctype === 'qa' ? 'concepts' : ctype;
-    draft.plan.push({
-      id: 'custom-' + now(), type: ctype === 'coding' || ctype === 'sql' ? 'coding' : 'qa', track, category: 'Custom', title,
-      prompt: $('#c-prompt').value.trim() || (ctype === 'sql' ? 'Write the query against the sample database.' : PROMPTS[track] || PROMPTS.concepts),
-      language: ctype === 'sql' ? 'sql' : null, reference: '', followUps: [],
-    });
-    $('#c-title').value = $('#c-prompt').value = '';
+    const item = readCustom();
+    if (!item) return;
+    draft.plan.push(item);
     save();
     renderPlan();
   };
@@ -180,14 +220,13 @@ export async function hostSetup() {
     store.set('ipx:host:' + id, {
       id, title: draft.title || 'Interview', candidateName: draft.candidate, createdAt: now(),
       rules: { warnings: draft.warnings, fullscreen: draft.fullscreen, blockPaste: draft.blockPaste, language: draft.language, allowSwitch: draft.allowSwitch, video: draft.video, screenShare: draft.screenShare },
-      plan: draft.plan, current: -1, answers: {}, langs: {}, runs: {}, history: {}, deadlines: {}, scores: {}, notes: {}, done: {},
+      plan: draft.plan, current: -1, answers: {}, langs: {}, runs: {}, history: {}, deadlines: {}, scores: {}, notes: {}, done: {}, projects: {},
       whiteboard: [], candidateNotes: '', events: [], scorecard: { rubric: {}, recommendation: null, summary: '' },
       violations: 0, status: 'waiting', candidateKey: null, startedAt: null, endedAt: null, endReason: null,
     });
     location.hash = '#host=' + id;
   };
   renderPlan();
-  renderBank();
 }
 
 // ---------------------------------------------------------------- live console
@@ -211,14 +250,14 @@ export function hostConsole(id) {
     return;
   }
   // Rooms created by an older version lack the newer fields
-  Object.assign(s, { langs: {}, runs: {}, history: {}, deadlines: {}, whiteboard: [], candidateNotes: '', scorecard: { rubric: {}, recommendation: null, summary: '' }, ...s });
+  Object.assign(s, { langs: {}, runs: {}, history: {}, deadlines: {}, whiteboard: [], candidateNotes: '', projects: {}, checks: {}, scorecard: { rubric: {}, recommendation: null, summary: '' }, ...s });
   if (!requirePeer()) return;
   let conn = null;
   let live = { visible: true, focused: true, fullscreen: null, typing: 0, camera: null, face: null, mic: null };
-  // ---- video: the interviewer may turn camera and microphone off; the candidate's camera is always on
+  // ---- media: the interviewer sends voice only (their camera is never used, so the candidate never sees them);
+  // the candidate sends camera and microphone, which only the interviewer sees and hears
   let localStream = null;
   let mediaCall = null;
-  let camOn = true;
   let micOn = true;
   const save = debounce(() => store.set(key, s), 300);
   const saveNow = () => store.set(key, s);
@@ -232,8 +271,8 @@ export function hostConsole(id) {
     const q = s.plan[i];
     return {
       t: 'question', index: i, total: s.plan.length, deadline: s.deadlines[i] || null,
-      q: { title: q.title, type: q.type, track: q.track, prompt: q.prompt, language: q.language || null, schema: q.track === 'sql' ? SQL_SCHEMA_TEXT : null },
-      answer: s.answers[i] ?? null, lang: s.langs[i] || null,
+      q: { title: q.title, type: q.type, track: q.track, prompt: q.prompt, language: q.language || null, schema: q.track === 'sql' ? SQL_SCHEMA_TEXT : null, template: q.template || null },
+      answer: s.answers[i] ?? null, lang: s.langs[i] || null, project: q.type === 'project' ? s.projects[i] || null : null,
     };
   };
 
@@ -245,7 +284,7 @@ export function hostConsole(id) {
         <div class="panel" style="padding:10px">
           ${external
             ? videoPanelHtml({ remoteLabel: `${esc(s.candidateName || 'Candidate')} · camera`, canToggleCamera: false, canToggleMic: false, selfView: false, cameraLabel: false, note: 'Talk on Teams / Zoom / Meet. This is a silent copy of the candidate\'s camera.' })
-            : videoPanelHtml({ remoteLabel: esc(s.candidateName || 'Candidate'), canToggleCamera: true, canToggleMic: true })}
+            : videoPanelHtml({ remoteLabel: esc(s.candidateName || 'Candidate'), canToggleCamera: false, canToggleMic: true, selfView: false, cameraLabel: false, note: 'Voice only from you: the candidate hears you but never sees you or themselves.' })}
         </div>
         <div class="panel">
           <div class="eyebrow">Invite the candidate</div>
@@ -254,7 +293,8 @@ export function hostConsole(id) {
           <p class="faint">Keep this tab open during the interview; the room lives in it.</p>
         </div>
         <div class="panel">
-          <div class="row" style="justify-content:space-between"><h3 style="margin:0">Question plan</h3>
+          <div class="row" style="justify-content:space-between"><h3 style="margin:0">Question plan</h3><button id="h-add" class="btn small">+ Add question</button></div>
+          <div class="row" style="justify-content:flex-end;margin-top:6px">
             <label class="faint" style="display:flex;gap:6px;align-items:center">Time limit
               <select id="h-limit" class="input" style="margin:0;width:auto;padding:4px 8px"><option value="0">None</option><option value="10">10 min</option><option value="15">15 min</option><option value="20">20 min</option><option value="30">30 min</option><option value="45">45 min</option></select></label></div>
           <div id="h-plan" style="margin-top:10px"></div>
@@ -264,13 +304,20 @@ export function hostConsole(id) {
       <section class="stack">
         <div class="panel" id="h-center">
           <div class="row" style="justify-content:space-between"><div class="eyebrow" id="h-qlabel" style="margin:0">No question sent yet</div><span id="h-typing" class="faint"></span></div>
-          <div class="question-title" id="h-qtitle">Send the first question from your plan when the candidate has joined.</div>
+          <div class="question-title" id="h-qtitle">${s.plan.length ? 'Send the first question from your plan when the candidate has joined.' : 'No questions planned. Use + Add question to add one, then send it whenever you are ready.'}</div>
           <div class="tabbar">
-            <button data-tab="code" class="on">&lt;/&gt; Code</button><button data-tab="board">✏️ Whiteboard</button><button data-tab="notes">📝 Candidate notes</button><button data-tab="playback">⏯ Playback</button>${s.rules.screenShare ? '<button data-tab="screen">🖥 Screen</button>' : ''}</div>
+            <button data-tab="code" class="on">&lt;/&gt; Code</button><button data-tab="project" id="h-projtab" class="hidden">📁 Project</button><button data-tab="board">✏️ Whiteboard</button><button data-tab="notes">📝 Candidate notes</button><button data-tab="playback">⏯ Playback</button>${s.rules.screenShare ? '<button data-tab="screen">🖥 Screen</button>' : ''}</div>
           <div data-pane="code">
             <div class="row" style="margin:8px 0"><span class="pill neutral" id="h-lang">–</span><span class="faint" id="h-deadline"></span></div>
             <div class="live-editor" id="h-editor"></div>
             <div class="console" id="h-console"><div class="console-head">Candidate's last run</div><pre id="h-output" class="console-body">Nothing run yet.</pre></div>
+          </div>
+          <div data-pane="project" class="hidden">
+            <div class="row" style="margin:8px 0;gap:8px"><span class="pill neutral" id="h-projkind">–</span><span class="faint" id="h-projinfo"></span><span class="spacer"></span>
+              <label class="faint" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="h-projfollow" checked /> Follow candidate's file</label>
+              <button class="btn small primary" id="h-projrun">▶ Run preview</button><button class="btn small" id="h-projzip">⬇ Download .zip</button></div>
+            <div id="h-proj" class="proj-host"></div>
+            <div id="h-projout" style="margin-top:10px"></div>
           </div>
           <div data-pane="board" class="hidden"><div class="board-host" id="h-board"></div></div>
           <div data-pane="notes" class="hidden"><pre class="notes-view" id="h-cnotes">The candidate has not written notes yet.</pre></div>
@@ -320,7 +367,45 @@ export function hostConsole(id) {
   const viewer = editor($('#h-editor'), { value: '', mode: 'text/x-java', readOnly: true });
   const pbViewer = editor($('#h-pbeditor'), { value: '', mode: 'text/x-java', readOnly: true });
   let board = null;
+  let projView = null;
+  let preview = null;
+  const projOf = i => s.projects[i] || { files: cloneFiles(templateOf(s.plan[i]?.template).files), active: templateOf(s.plan[i]?.template).open };
+  const ensureProjView = () => (projView ||= new ProjectEditor($('#h-proj'), { readOnly: true }));
+  function renderProject() {
+    const i = s.current;
+    const q = s.plan[i];
+    const isProj = q?.type === 'project';
+    $('#h-projtab').classList.toggle('hidden', !isProj);
+    if (!isProj) return;
+    const t = templateOf(q.template);
+    const p = projOf(i);
+    $('#h-projkind').textContent = t.label;
+    $('#h-projinfo').textContent = `${Object.keys(p.files).length} files · candidate is in ${p.active || '–'}`;
+    $('#h-projrun').textContent = t.kind === 'frontend' ? '▶ Run preview' : '✓ Check project';
+    ensureProjView().updateFiles(p.files, $('#h-projfollow')?.checked !== false ? p.active : null);
+    if (t.kind === 'backend' && s.checks[i]) $('#h-projout').innerHTML = springReportHtml(s.checks[i]);
+  }
+  $('#h-projrun').onclick = () => {
+    const q = s.plan[s.current];
+    if (q?.type !== 'project') return;
+    const t = templateOf(q.template);
+    const files = projOf(s.current).files;
+    if (t.kind === 'frontend') {
+      if (!preview) preview = previewPane($('#h-projout'));
+      preview.run(files, t.id);
+    } else {
+      s.checks[s.current] = analyzeSpring(files);
+      save();
+      $('#h-projout').innerHTML = springReportHtml(s.checks[s.current]);
+    }
+  };
+  $('#h-projzip').onclick = () => {
+    const q = s.plan[s.current];
+    if (q?.type !== 'project') return;
+    downloadProject(projOf(s.current).files, projectFolderName(q.template, s.candidateName));
+  };
   const setTab = tabs($('#h-center'), name => {
+    if (name === 'project') { ensureProjView(); renderProject(); setTimeout(() => projView.refresh(), 0); }
     if (name === 'board' && !board) {
       board = new Whiteboard($('#h-board'), { items: s.whiteboard, onOp: op => { applyBoard(op, false); send({ t: 'wb', op }); } });
     }
@@ -376,9 +461,11 @@ export function hostConsole(id) {
               : `<div class="banner ok">✓ No screen exits so far.</div>`;
     $('#h-end').disabled = ended();
     $('#h-next').disabled = ended() || s.current >= s.plan.length - 1;
+    $('#h-next').textContent = !s.plan.length ? 'Add a question to send it' : s.current < 0 ? 'Send first question →' : 'Send next question →';
+    $('#h-add').disabled = ended();
   }
   function renderPlan() {
-    $('#h-plan').innerHTML = s.plan
+    $('#h-plan').innerHTML = !s.plan.length ? '<p class="faint" style="margin:0">No questions yet. Add one when you are ready; nothing is sent until you press Send.</p>' : s.plan
       .map((p, i) => {
         const [cls, label] = kindTag(p);
         return `<div class="plan-item ${i === s.current ? 'current' : ''} ${s.done[i] ? 'done' : ''}">
@@ -396,6 +483,7 @@ export function hostConsole(id) {
     const [, label] = kindTag(q);
     $('#h-qlabel').textContent = `Question ${i + 1} of ${s.plan.length} · ${label}${s.done[i] ? ' · candidate marked done' : ''}`;
     $('#h-qtitle').textContent = q.title;
+    renderProject();
     const lang = byId(langOf(i));
     $('#h-lang').textContent = lang.label;
     viewer.setOption('mode', lang.mode);
@@ -469,8 +557,38 @@ export function hostConsole(id) {
     renderPlan();
     renderQuestion();
     renderStatus();
-    if (s.plan[i].track === 'design') setTab('board');
+    if (s.plan[i].type === 'project') setTab('project');
+    else if (s.plan[i].track === 'design') setTab('board');
+    else setTab('code');
   }
+
+  // ---- adding questions during the interview
+  $('#h-add').onclick = async () => {
+    const m = modal(`<div style="text-align:left"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Add a question</h2><button class="btn small ghost" id="m-close" aria-label="Close">✕</button></div>
+      <div class="seg" id="m-mode" style="margin-top:12px"><button data-m="bank" class="on">From the bank</button><button data-m="custom">Write your own</button></div>
+      <div id="m-bank" style="margin-top:10px">${bankHtml()}</div>
+      <div id="m-custom" class="hidden stack" style="margin-top:10px">${customHtml()}
+        <div class="row"><button class="btn" id="m-cadd">+ Add to plan</button><button class="btn primary" id="m-csend">Add and send now</button></div></div></div>`, 'wide');
+    $('#m-close', m).onclick = closeModal;
+    $$('#m-mode button', m).forEach(b => (b.onclick = () => {
+      $$('#m-mode button', m).forEach(x => x.classList.toggle('on', x === b));
+      $('#m-bank', m).classList.toggle('hidden', b.dataset.m !== 'bank');
+      $('#m-custom', m).classList.toggle('hidden', b.dataset.m !== 'custom');
+    }));
+    const add = (item, sendNow) => {
+      s.plan.push(item);
+      saveNow();
+      log(`Added question ${s.plan.length}: ${item.title}`);
+      renderPlan();
+      renderStatus();
+      if (sendNow) { closeModal(); sendQuestion(s.plan.length - 1); } else toast('Added to the plan. Press Send when you are ready.');
+    };
+    const bank = await loadBank();
+    bindBank($('#m-bank', m), bank, id => s.plan.some(p => p.id === id), add, { sendButtons: true });
+    const readCustom = bindCustom($('#m-custom', m));
+    $('#m-cadd', m).onclick = () => { const it = readCustom(); if (it) add(it, false); };
+    $('#m-csend', m).onclick = () => { const it = readCustom(); if (it) add(it, true); };
+  };
   function endInterview(reason) {
     if (ended()) return;
     s.status = 'ended';
@@ -483,34 +601,28 @@ export function hostConsole(id) {
     renderPlan();
   }
 
-  async function startCamera() {
-    const { stream, error, noMic } = await acquire();
+  async function startMic() {
+    const { stream, error } = await acquire({ video: false });
     if (!stream) {
-      setOverlay('local', 'Camera blocked');
       $('#v-retry').classList.remove('hidden');
+      $('#v-retry').textContent = 'Turn microphone on';
       $('#v-note').textContent = error;
       return false;
     }
     localStream = stream;
     $('#v-retry').classList.add('hidden');
-    $('#v-note').textContent = noMic ? 'No microphone: the candidate will not hear you.' : '';
+    $('#v-note').textContent = 'Voice only from you: the candidate hears you but never sees you or themselves.';
     applyLocal();
-    attach($('#v-local'), stream, { muted: true });
     return true;
   }
   function applyLocal() {
     if (external) return;
-    const v = videoTrack(localStream), a = audioTrack(localStream);
-    if (v) v.enabled = camOn;
+    const a = audioTrack(localStream);
     if (a) a.enabled = micOn;
-    setOverlay('local', !localStream ? 'Camera off' : camOn ? null : 'Camera off');
-    $('#v-cam').textContent = camOn ? '📷 Camera on' : '📷 Camera off';
-    $('#v-cam').classList.toggle('off', !camOn);
-    $('#v-cam').setAttribute('aria-pressed', String(camOn));
     $('#v-mic').textContent = micOn ? '🎙 Mic on' : '🔇 Mic off';
     $('#v-mic').classList.toggle('off', !micOn);
     $('#v-mic').setAttribute('aria-pressed', String(micOn));
-    send({ t: 'media', cam: camOn && !!videoTrack(localStream), mic: micOn && !!audioTrack(localStream) });
+    send({ t: 'media', cam: false, mic: micOn && !!audioTrack(localStream) });
   }
   let screenCall = null;
   function onCall(call) {
@@ -533,15 +645,12 @@ export function hostConsole(id) {
     });
     call.on('close', () => { if (mediaCall === call) { mediaCall = null; setOverlay('remote', 'Candidate video disconnected'); } });
   }
-  if (!external) {
-    $('#v-cam').onclick = async () => {
-      if (!localStream) { if (await startCamera()) send({ t: 'recall' }); return; }
-      camOn = !camOn;
-      applyLocal();
-    };
-    $('#v-mic').onclick = () => { micOn = !micOn; applyLocal(); };
-  }
-  $('#v-retry').onclick = async () => { if (await startCamera()) send({ t: 'recall' }); };
+  if (!external) $('#v-mic').onclick = async () => {
+    if (!localStream) { if (await startMic()) send({ t: 'recall' }); return; }
+    micOn = !micOn;
+    applyLocal();
+  };
+  $('#v-retry').onclick = async () => { if (await startMic()) send({ t: 'recall' }); };
   setOverlay('remote', 'The candidate\'s video appears here when they join');
 
   function onConnection(c) {
@@ -584,7 +693,7 @@ export function hostConsole(id) {
       saveNow();
       log(rejoin ? `${s.candidateName} reconnected` : `${s.candidateName} joined and started the interview`, 'good');
       c.send({ t: 'welcome', violations: s.violations, rules: s.rules, whiteboard: s.whiteboard });
-      c.send({ t: 'media', cam: camOn && !!videoTrack(localStream), mic: micOn && !!audioTrack(localStream) });
+      c.send({ t: 'media', cam: false, mic: micOn && !!audioTrack(localStream) });
       setOverlay('remote', 'Connecting video…');
       if (s.current >= 0) c.send(questionMsg(s.current));
       renderStatus();
@@ -614,6 +723,27 @@ export function hostConsole(id) {
         $('#h-typing').textContent = `✎ typing… ${text.length} chars`;
         clearTimeout(live.typing);
         live.typing = setTimeout(() => ($('#h-typing').textContent = `${text.length} chars`), 1500);
+        break;
+      }
+      case 'project': {
+        if (typeof msg.index !== 'number' || s.plan[msg.index]?.type !== 'project' || !msg.files || typeof msg.files !== 'object') return;
+        const files = {};
+        let size = 0;
+        for (const [k, v] of Object.entries(msg.files).slice(0, 80)) {
+          if (typeof v !== 'string') continue;
+          size += k.length + v.length;
+          if (size > 600_000) break;
+          files[String(k).slice(0, 200)] = v;
+        }
+        s.projects[msg.index] = { files, active: typeof msg.active === 'string' ? msg.active : null, at: now() };
+        save();
+        if (msg.index === s.current) {
+          renderProject();
+          $('#h-typing').textContent = `✎ editing ${msg.active || ''}`;
+          clearTimeout(live.typing);
+          live.typing = setTimeout(() => ($('#h-typing').textContent = ''), 1500);
+        }
+        if (msg.note) log(String(msg.note).slice(0, 200));
         break;
       }
       case 'run':
@@ -745,7 +875,7 @@ export function hostConsole(id) {
     if (s.current >= 0) renderDeadline();
   }, 1000);
   window.addEventListener('beforeunload', e => { saveNow(); if (s.status === 'live') { e.preventDefault(); e.returnValue = ''; } });
-  if (!external) startCamera();
+  if (!external) startMic();
   if (s.candidateNotes) $('#h-cnotes').textContent = s.candidateNotes;
 
   renderPlan();
@@ -794,11 +924,13 @@ ${s.scorecard.summary ? `<h3>Summary</h3><p>${esc(s.scorecard.summary).replace(/
 ${s.plan.map((q, i) => {
     const run = s.runs[i];
     const langId = s.langs[i] || q.language || (q.type === 'coding' ? s.rules.language : null);
-    const lang = langId && langId !== 'text' ? byId(langId).label : q.track === 'design' ? 'System design (see whiteboard)' : null;
+    const lang = q.type === 'project' ? templateOf(q.template).short : langId && langId !== 'text' ? byId(langId).label : q.track === 'design' ? 'System design (see whiteboard)' : null;
     return `<div class="card"><div class="k">Question ${i + 1}${lang ? ' · ' + esc(lang) : ''}${s.scores[i] ? ` · score ${'★'.repeat(s.scores[i])}${'☆'.repeat(5 - s.scores[i])}` : ''}</div>
     <h3 style="margin-top:4px">${esc(q.title)}</h3>
     ${s.notes[i] ? `<p><b>Interviewer notes:</b> ${esc(s.notes[i])}</p>` : ''}
-    ${s.answers[i]?.trim() ? pre(s.answers[i]) : `<p class="muted">${q.track === 'design' ? 'Answered on the whiteboard.' : 'No written answer.'}</p>`}
+    ${q.type === 'project'
+      ? (s.projects?.[i] ? `<p class="muted">${esc(templateOf(q.template).label)} project · ${Object.keys(s.projects[i].files).length} files</p>${s.checks?.[i] ? `<ul>${s.checks[i].checks.map(c => `<li class="${c.level === 'error' ? 'bad' : c.level === 'warn' ? 'warn' : ''}">${esc(c.text)}</li>`).join('')}</ul>${s.checks[i].endpoints.length ? `<table>${s.checks[i].endpoints.map(e => `<tr><td><b>${esc(e.method)}</b></td><td>${esc(e.path)}</td><td class="muted">${esc(e.handler)}</td></tr>`).join('')}</table>` : ''}` : ''}${Object.entries(s.projects[i].files).map(([f, t]) => `<h3>${esc(f)}</h3>${pre(t)}`).join('')}` : '<p class="muted">The candidate did not change the starter project.</p>')
+      : s.answers[i]?.trim() ? pre(s.answers[i]) : `<p class="muted">${q.track === 'design' ? 'Answered on the whiteboard.' : 'No written answer.'}</p>`}
     ${run ? `<div class="k">Last run · ${run.ok ? 'finished' : 'error'} · ${run.ms} ms</div>${pre(run.output || '(no output)')}` : ''}</div>`;
   }).join('')}
 ${boardPng ? `<h2>Whiteboard</h2><img src="${boardPng}" alt="Whiteboard">` : ''}

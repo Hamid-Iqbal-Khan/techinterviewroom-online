@@ -9,7 +9,9 @@ import {
   $, $$, app, closeModal, debounce, duration, editor, esc, modal, now, peerOptions, randomId, requirePeer, store,
   tabs, toast, topbar, warningsText,
 } from './util.js';
-import { acquire, acquireScreen, attach, audioTrack, cameraLive, monitorFace, replaceTracks, setOverlay, videoPanelHtml, videoTrack } from './media.js';
+import { acquire, acquireScreen, attach, audioTrack, cameraLive, monitorFace, replaceTracks, videoTrack } from './media.js';
+import { templateOf } from './project-templates.js';
+import { analyzeSpring, cloneFiles, MAX_PROJECT_BYTES, previewPane, ProjectEditor, projectSize, springReportHtml } from './project.js';
 import { Whiteboard } from './whiteboard.js';
 
 export function candidateRoom(roomId) {
@@ -18,8 +20,9 @@ export function candidateRoom(roomId) {
   // sessionStorage survives reloads of this tab; the localStorage copy survives closing it
   const me = store.get(key, sessionStorage) || store.get(key) || { key: randomId(), name: '', violations: 0, terminated: false, ended: false, started: false, answers: {}, langs: {}, notes: '' };
   me.langs ||= {};
-  const save = debounce(() => { store.set(key, me, sessionStorage); store.set(key, { ...me, answers: {}, notes: '' }); }, 200);
-  const saveNow = () => { store.set(key, me, sessionStorage); store.set(key, { ...me, answers: {}, notes: '' }); };
+  me.projects ||= {};
+  const save = debounce(() => { store.set(key, me, sessionStorage); store.set(key, { ...me, answers: {}, notes: '', projects: {} }); }, 200);
+  const saveNow = () => { store.set(key, me, sessionStorage); store.set(key, { ...me, answers: {}, notes: '', projects: {} }); };
   saveNow();
   let peer = null;
   let conn = null;
@@ -30,6 +33,8 @@ export function candidateRoom(roomId) {
   let board = null;
   let boardItems = [];
   let setTab = null;
+  let proj = null;
+  let preview = null;
   let armed = false;
   let lastViolation = 0;
   let wasFullscreen = false;
@@ -39,7 +44,6 @@ export function candidateRoom(roomId) {
   let stream = null;
   let call = null;
   let micOn = true;
-  let remoteCam = true;
   let stopFace = null;
   let camWatch = 0;
   let camOffReported = false;
@@ -135,8 +139,7 @@ export function candidateRoom(roomId) {
         renderQuestion(true);
         return;
       case 'media':
-        remoteCam = !!msg.cam;
-        if ($('#v-remote')?.srcObject || !remoteCam) setOverlay('remote', remoteCam ? null : "The interviewer's camera is off");
+        // The interviewer is voice only; nothing to show
         return;
       case 'recall':
         startCall();
@@ -226,8 +229,8 @@ export function candidateRoom(roomId) {
     call?.close();
     const c = peer.call(roomId, stream, { metadata: { kind: 'camera' } });
     call = c;
-    c.on('stream', remote => { attach($('#v-remote'), remote); setOverlay('remote', remoteCam ? null : "The interviewer's camera is off"); });
-    c.on('close', () => { if (call === c) setOverlay('remote', 'Interviewer video disconnected'); });
+    // Only the interviewer's voice is played: their camera is never sent, and the candidate sees no video at all
+    c.on('stream', remote => playVoice(remote));
     send({ t: 'camera', on: cameraLive(stream) });
   }
   function stopMedia() {
@@ -266,10 +269,21 @@ export function candidateRoom(roomId) {
     b.classList.toggle('off', !micOn);
     b.setAttribute('aria-pressed', String(micOn));
   }
+  function playVoice(remote) {
+    const el = $('#c-voice');
+    if (!el) return;
+    el.srcObject = remote;
+    el.play().catch(() => {
+      // Autoplay with sound can need one more click
+      const b = $('#c-voicebtn');
+      if (!b) return;
+      b.classList.remove('hidden');
+      b.onclick = () => { el.play().catch(() => {}); b.classList.add('hidden'); };
+    });
+  }
   function startVideoPanel() {
+    // The candidate's own camera feeds face detection and the interviewer's view only; it is never shown here
     attach($('#v-local'), stream, { muted: true });
-    setOverlay('local', cameraLive(stream) ? null : 'Camera off');
-    setOverlay('remote', 'Connecting to the interviewer…');
     renderMic();
     if ($('#v-mic')) $('#v-mic').onclick = () => {
       micOn = !micOn;
@@ -283,7 +297,6 @@ export function candidateRoom(roomId) {
       if (!cameraLive(stream)) cameraOff('the camera stopped sending video');
       else if (rules.screenShare && videoTrack(screenStream)?.readyState !== 'live') screenOff();
     }, 2000);
-    if (external()) makeDraggable($('#c-pip'));
     stopFace?.();
     stopFace = monitorFace($('#v-local'), (state, count) => {
       send({ t: 'face', state, count });
@@ -299,7 +312,7 @@ export function candidateRoom(roomId) {
       <main class="page narrow">
         <div class="eyebrow">You're invited</div>
         <h1>${esc(title)}</h1>
-        <p class="lead">Your interviewer sends the questions here. You answer in the editor (${CODING_LANGUAGES.length} languages, with Run for Python, JavaScript and SQL), on the whiteboard or in notes. They see your work as you type.</p>
+        <p class="lead">Your interviewer sends the questions here. You answer in the editor (${CODING_LANGUAGES.length} languages, with Run for Python, JavaScript and SQL), in a project (Spring Boot, React, Vue or HTML/CSS/JS), on the whiteboard or in notes. They see your work as you type.</p>
         <div class="card stack">
           <label class="field">Your full name<input id="c-name" class="input" value="${esc(me.name || suggestedName || '')}" placeholder="Your name" autocomplete="name" /></label>
           <div class="banner warn">Screen rules for this interview</div>
@@ -316,13 +329,13 @@ export function candidateRoom(roomId) {
             <div>
               <b>${external() ? 'Camera' : 'Camera and microphone'}</b>
               <p class="faint" style="margin:4px 0 10px">${external()
-                ? 'Stay on your Teams / Zoom / Meet call for sound. This page also uses your camera and shows it in a corner of the screen, so it is visible when you share your screen. It stays on for the whole interview.'
-                : 'This interview is a video call. Your camera stays on for the whole interview and cannot be turned off; you can mute your microphone.'}</p>
+                ? 'Stay on your Teams / Zoom / Meet call for sound. This page also sends your camera to the interviewer. It stays on for the whole interview.'
+                : 'The interviewer sees and hears you; you hear the interviewer. Your camera stays on for the whole interview but is not shown on your screen, so you only see your work. You can mute your microphone.'}</p>
               <button id="c-cam-on" class="btn">${external() ? 'Turn on camera' : 'Turn on camera and microphone'}</button>
               <p id="c-cam-err" class="banner bad hidden" style="margin-top:10px"></p>
             </div>
           </div>
-          ${external() ? `<div class="banner info">On your Teams / Zoom / Meet call, <b>share your entire screen</b> (not a window) before you start, so the interviewer sees this page and your camera in the corner.</div>` : ''}
+          ${external() ? `<div class="banner info">On your Teams / Zoom / Meet call, <b>share your entire screen</b> (not a window) before you start, so the interviewer sees this page.</div>` : ''}
           ${rules.screenShare ? `<div class="lobby-step"><div><b>Share your entire screen with this room</b><p class="faint" style="margin:4px 0 0">The interviewer watches your whole screen live. Choose <b>Entire screen</b> in the browser's picker.</p></div>
             <button id="c-scr-on" class="btn">Share entire screen</button></div><p id="c-scr-err" class="banner bad hidden"></p>` : ''}
           <label class="check"><input id="c-agree" type="checkbox" /> <span>I understand the rules and I'm ready to start.</span></label>
@@ -370,11 +383,13 @@ export function candidateRoom(roomId) {
   // ---- workspace
   function workspace() {
     app().innerHTML =
-      topbar(`<span class="pill dark hide-sm">${esc(title)}</span><span id="c-deadline" class="pill hidden"></span><span id="c-integrity" class="pill"></span><span id="c-conn" class="pill ok"><span class="dot live"></span>Connected</span>`) +
+      topbar(`<span class="pill dark hide-sm">${esc(title)}</span><span id="c-deadline" class="pill hidden"></span><span id="c-integrity" class="pill"></span>
+        <span class="pill neutral" title="Your camera stays on; only the interviewer sees it">● Camera on</span>
+        ${external() ? '' : '<button class="btn small" id="v-mic" aria-pressed="true">🎙 Mic on</button><button class="btn small primary hidden" id="c-voicebtn">🔊 Play interviewer audio</button>'}
+        <span id="c-conn" class="pill ok"><span class="dot live"></span>Connected</span>`) +
       `<main class="candidate-ws">
         <section class="panel scroll">
-          ${external() ? '' : videoPanelHtml({ remoteLabel: 'Interviewer', canToggleCamera: false, canToggleMic: true })}
-          <div id="c-facewarn" class="banner warn hidden" style="margin:8px 0 0"></div>
+          <div id="c-facewarn" class="banner warn hidden" style="margin:0 0 8px"></div>
           <div class="eyebrow" id="c-qlabel" style="margin-top:14px">Waiting</div>
           <div class="question-title" id="c-qtitle">Your interviewer will send the first question in a moment.</div>
           <div class="prompt" id="c-prompt"></div>
@@ -383,7 +398,7 @@ export function candidateRoom(roomId) {
           <div style="margin-top:16px" class="row"><input id="c-reply" class="input" style="margin:0;flex:1" placeholder="Ask your interviewer a question" /><button id="c-replybtn" class="btn small">Send</button></div>
         </section>
         <section class="panel editor-wrap" id="c-right">
-          <div class="tabbar"><button data-tab="code" class="on">&lt;/&gt; Code</button><button data-tab="board">✏️ Whiteboard</button><button data-tab="notes">📝 Notes</button></div>
+          <div class="tabbar"><button data-tab="code" class="on">&lt;/&gt; Code</button><button data-tab="project" id="c-projtab" class="hidden">📁 Project</button><button data-tab="board">✏️ Whiteboard</button><button data-tab="notes">📝 Notes</button></div>
           <div data-pane="code" class="pane-fill">
             <div class="editor-head">
               <select id="c-lang" class="input" style="margin:0;width:auto;padding:6px 10px" aria-label="Language">${LANGUAGES.map(l => `<option value="${l.id}">${l.label}</option>`).join('')}</select>
@@ -395,6 +410,14 @@ export function candidateRoom(roomId) {
             <div id="c-editor" class="pane-fill"></div>
             <div class="console"><div class="console-head"><span>Output</span><button id="c-clear" class="btn small ghost">Clear</button></div><pre id="c-output" class="console-body">Run your code to see its output here.</pre></div>
           </div>
+          <div data-pane="project" class="hidden pane-fill proj-pane">
+            <div class="editor-head"><span class="pill neutral" id="c-projkind">Project</span><button id="c-projrun" class="btn small primary">▶ Run preview</button><span class="faint" id="c-projhint"></span>
+              <span class="spacer"></span><button id="c-projdone" class="btn small">Done with this question</button></div>
+            <div class="proj-split">
+              <div id="c-proj" class="proj-host pane-fill"></div>
+              <div id="c-projout" class="proj-out"><p class="faint" style="padding:12px">Press ▶ Run preview to see your page here.</p></div>
+            </div>
+          </div>
           <div data-pane="board" class="hidden pane-fill"><div class="board-host" id="c-board"></div></div>
           <div data-pane="notes" class="hidden pane-fill">
             <p class="faint" style="margin:0 0 8px">Scratch space for requirements, estimates or pseudo-code. Your interviewer can read it.</p>
@@ -402,9 +425,8 @@ export function candidateRoom(roomId) {
           </div>
         </section>
       </main>
-      ${external() ? `<div class="pip" id="c-pip" title="Drag to move"><video id="v-local" autoplay playsinline muted></video>
-        <div class="v-overlay small hidden" id="v-local-ov"><div id="v-local-msg">Camera off</div></div>
-        <span class="v-name small">You · camera stays on</span></div>` : ''}`;
+      <video id="v-local" class="offscreen" autoplay playsinline muted aria-hidden="true"></video>
+      <audio id="c-voice" autoplay></audio>`;
     cm = editor($('#c-editor'), {
       value: '', mode: 'text/plain', readOnly: 'nocursor',
       extraKeys: { Tab: c => c.replaceSelection('    '), 'Ctrl-Enter': () => run(), 'Cmd-Enter': () => run() },
@@ -414,7 +436,15 @@ export function candidateRoom(roomId) {
         board = new Whiteboard($('#c-board'), { items: boardItems, onOp: op => { applyBoardItems(op); send({ t: 'wb', op }); } });
       }
       if (name === 'code') setTimeout(() => cm.refresh(), 0);
+      if (name === 'project' && proj) setTimeout(() => proj.refresh(), 0);
     });
+    $('#c-projrun').onclick = () => runProject();
+    $('#c-projdone').onclick = () => {
+      if (!current) return;
+      sendProject(true);
+      send({ t: 'done', index: current.index });
+      toast('Marked as done. Your interviewer will send the next question.');
+    };
     const guardPaste = (n, where) => {
       if (rules.blockPaste) {
         toast('Pasting is disabled in this interview.');
@@ -522,10 +552,69 @@ export function candidateRoom(roomId) {
     applyLanguage();
   }
 
+  // ---- project questions
+  const sendProject = debounce((now_ = false) => {
+    if (!current || current.q.type !== 'project' || !proj) return;
+    send({ t: 'project', index: current.index, files: proj.files, active: proj.active });
+  }, 400);
+  function renderProject(isNew) {
+    const q = current.q;
+    const t = templateOf(q.template);
+    $('#c-projtab').classList.toggle('hidden', q.type !== 'project');
+    if (q.type !== 'project') return;
+    if (!proj) {
+      proj = new ProjectEditor($('#c-proj'), {
+        onChange: (files, active) => {
+          if (projectSize(files) > MAX_PROJECT_BYTES) toast('This project is getting very large; keep files short.');
+          me.projects[current.index] = { files: cloneFiles(files), active };
+          save();
+          sendProject();
+        },
+        onSelect: () => { if (current) { me.projects[current.index] = { files: cloneFiles(proj.files), active: proj.active }; save(); sendProject(); } },
+        onEvent: text => send({ t: 'event', text: `Project: ${text}` }),
+      });
+      const guard = (c, change) => {
+        if ((change.origin === 'paste' || change.origin === 'drop') && rules.blockPaste) {
+          change.cancel();
+          toast('Pasting is disabled in this interview.');
+          send({ t: 'event', text: `Tried to paste ${change.text.join('\n').length} characters into the project (blocked)`, level: 'warn' });
+        }
+      };
+      proj.cm.on('beforeChange', guard);
+    }
+    const saved = me.projects[current.index] || current.project;
+    if (isNew || !proj.files || !Object.keys(proj.files).length || proj.index !== current.index) {
+      proj.index = current.index;
+      proj.setFiles(saved?.files || t.files, saved?.active || t.open);
+      if (preview) { $('#c-projout').innerHTML = '<p class="faint" style="padding:12px">Press ▶ Run preview to see your page here.</p>'; preview.destroy(); preview = null; }
+    }
+    $('#c-projkind').textContent = t.label;
+    $('#c-projrun').textContent = t.kind === 'frontend' ? '▶ Run preview' : '✓ Check project';
+    $('#c-projhint').textContent = t.kind === 'frontend' ? 'React, Vue and plain JS run here' : 'Checks structure and lists endpoints; the interviewer runs it with Maven';
+    if (isNew) send({ t: 'project', index: current.index, files: proj.files, active: proj.active });
+  }
+  function runProject() {
+    if (!current || current.q.type !== 'project' || !proj) return;
+    const t = templateOf(current.q.template);
+    if (t.kind === 'frontend') {
+      if (!preview) preview = previewPane($('#c-projout'));
+      preview.run(proj.files, t.id);
+      setTimeout(() => {
+        const errs = preview?.errors() || [];
+        send({ t: 'event', text: errs.length ? `Ran the preview: ${errs.length} error${errs.length === 1 ? '' : 's'} (${errs[0].slice(2, 140)})` : 'Ran the preview without errors', level: errs.length ? 'warn' : '' });
+      }, 2500);
+    } else {
+      const r = analyzeSpring(proj.files);
+      $('#c-projout').innerHTML = springReportHtml(r);
+      const errors = r.checks.filter(c => c.level === 'error').length;
+      send({ t: 'event', text: `Checked the Spring Boot project: ${errors ? `${errors} problem${errors === 1 ? '' : 's'}` : 'no problems'}, ${r.endpoints.length} endpoint${r.endpoints.length === 1 ? '' : 's'}`, level: errors ? 'warn' : '' });
+    }
+  }
+
   function renderQuestion(isNew) {
     if (!cm) return;
     const q = current.q;
-    const kind = q.track === 'sql' ? 'SQL' : q.type === 'coding' ? 'Coding' : q.track === 'design' ? 'System design' : 'Answer in writing';
+    const kind = q.type === 'project' ? `Project · ${templateOf(q.template).short}` : q.track === 'sql' ? 'SQL' : q.type === 'coding' ? 'Coding' : q.track === 'design' ? 'System design' : 'Answer in writing';
     $('#c-qlabel').textContent = `Question ${current.index + 1} of ${current.total} · ${kind}`;
     $('#c-qtitle').textContent = q.title;
     $('#c-prompt').textContent = q.prompt || '';
@@ -538,10 +627,11 @@ export function candidateRoom(roomId) {
     if (cm.getValue() !== text) cm.setValue(text || '');
     applyLanguage();
     renderDeadline();
+    renderProject(isNew);
     if (isNew) {
-      setTab(q.track === 'design' ? 'board' : 'code');
-      cm.focus();
-      cm.setCursor(cm.lineCount(), 0);
+      setTab(q.type === 'project' ? 'project' : q.track === 'design' ? 'board' : 'code');
+      if (q.type === 'project') proj?.focus();
+      else { cm.focus(); cm.setCursor(cm.lineCount(), 0); }
       toast(`New question: ${q.title.slice(0, 90)}`);
       send({ t: 'answer', index: current.index, text: cm.getValue(), lang: lang.id });
     }
@@ -593,7 +683,19 @@ export function candidateRoom(roomId) {
         : `You have ${left} warning${left === 1 ? '' : 's'} left before the interview ends.`}</p>
       <div class="warn-dots">${Array.from({ length: W + 1 }, (_, k) => `<span class="${k < me.violations ? 'used' : k === W ? 'last' : ''}"></span>`).join('')}</div>
       <button class="btn primary big" id="m-back">${rules.fullscreen && fsSupported ? 'Resume in full screen' : 'Resume the interview'}</button>`, left === 0 ? 'bad' : 'warn');
-    $('#m-back', m).onclick = async () => { closeModal(); await enterFullscreen(); cm?.focus(); status(); send({ t: 'event', text: `Candidate resumed after warning ${me.violations}`, level: '' }); };
+    $('#m-back', m).onclick = async () => { closeModal(); await enterFullscreen(); cm?.focus(); status(); send({ t: 'event', text: `Candidate resumed after warning ${me.violations}`, level: '' }); setTimeout(fsGate, 400); };
+  }
+  /** Covers the workspace until the candidate is back in full screen (after a reload, or if the browser refused). */
+  function fsGate() {
+    if (!armed || !rules.fullscreen || !fsSupported || isFullscreen() || me.terminated || me.ended) return;
+    if ($('#modal-root .modal')) return; // a warning is showing; its button returns to full screen
+    const m = modal(`<div class="big-icon">⛶</div><h2>Return to full screen</h2>
+      <p>This interview runs in full screen. Your work is hidden until you return; the interviewer can see that you are not in full screen.</p>
+      <button class="btn primary big" id="m-fs">Return to full screen</button>`, 'warn fs-gate');
+    $('#m-fs', m).onclick = async () => {
+      await enterFullscreen();
+      if (isFullscreen()) { closeModal(); cm?.focus(); status(); }
+    };
   }
   function terminate(reason) {
     me.terminated = true;
@@ -616,6 +718,8 @@ export function candidateRoom(roomId) {
     const fs = isFullscreen();
     if (wasFullscreen && !fs && rules.fullscreen) violation('You left full screen');
     wasFullscreen = fs;
+    if (fs && $('#modal-root .fs-gate')) closeModal();
+    if (!fs) setTimeout(fsGate, 300);
     status();
   };
   const block = e => e.preventDefault();
@@ -636,6 +740,7 @@ export function candidateRoom(roomId) {
       armed = true;
       wasFullscreen = isFullscreen();
       if (rules.fullscreen && fsSupported && !wasFullscreen) send({ t: 'event', text: 'Candidate is not in full screen (the browser refused or the candidate cancelled)', level: 'warn' });
+      fsGate();
       status();
     }, 1200);
   }
@@ -649,19 +754,6 @@ export function candidateRoom(roomId) {
     document.removeEventListener('contextmenu', block);
     document.removeEventListener('copy', onCopy);
     window.removeEventListener('beforeunload', onUnload);
-  }
-
-  function makeDraggable(el) {
-    if (!el) return;
-    let start = null;
-    el.addEventListener('pointerdown', e => { start = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop }; el.setPointerCapture(e.pointerId); });
-    el.addEventListener('pointermove', e => {
-      if (!start) return;
-      const left = Math.min(window.innerWidth - el.offsetWidth - 8, Math.max(8, start.left + e.clientX - start.x));
-      const top = Math.min(window.innerHeight - el.offsetHeight - 8, Math.max(8, start.top + e.clientY - start.y));
-      Object.assign(el.style, { left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto' });
-    });
-    el.addEventListener('pointerup', () => (start = null));
   }
 
   if (me.started) {

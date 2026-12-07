@@ -4,12 +4,16 @@
 
 const VIDEO = { width: { ideal: 960 }, height: { ideal: 540 }, facingMode: 'user' };
 
-/** Asks for camera and microphone; falls back to camera only. Resolves {stream, error}. */
-export async function acquire({ audio = true } = {}) {
-  if (!navigator.mediaDevices?.getUserMedia) return { stream: null, error: 'This browser cannot use a camera (it needs HTTPS and a modern browser).' };
+/** Asks for camera and microphone (or the microphone alone with video: false); falls back to camera only. */
+export async function acquire({ audio = true, video = true } = {}) {
+  if (!navigator.mediaDevices?.getUserMedia) return { stream: null, error: 'This browser cannot use a camera or microphone (it needs HTTPS and a modern browser).' };
   try {
-    return { stream: await navigator.mediaDevices.getUserMedia({ video: VIDEO, audio }), error: null };
+    return { stream: await navigator.mediaDevices.getUserMedia({ video: video ? VIDEO : false, audio }), error: null };
   } catch (e) {
+    if (!video) {
+      const name = e?.name || '';
+      return { stream: null, error: name === 'NotAllowedError' ? 'Microphone access was blocked. Allow it in the address bar, then press "Turn microphone on".' : name === 'NotFoundError' ? 'No microphone was found.' : `Could not start the microphone (${name || e}).` };
+    }
     if (audio) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: VIDEO, audio: false });
