@@ -336,3 +336,33 @@ textarea.input { resize: vertical; min-height: 90px; }
 .verb { display: inline-block; min-width: 54px; text-align: center; font-weight: 900; font-size: 11px; border-radius: 6px; padding: 2px 6px; background: var(--surface-2); }
 .verb.get { background: #dbeafe; color: #1d4ed8; } .verb.post { background: #dcfce7; color: #15803d; } .verb.put, .verb.patch { background: #fef3c7; color: #92400e; } .verb.delete { background: #fee2e2; color: #b91c1c; }
 @media (max-width: 1100px) { .proj-split { grid-template-columns: 1fr; } .proj { grid-template-columns: 160px 1fr; } }
+
+/* ---- hide / expand panels (both sides) */
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.tabbar .spacer { flex: 1; }
+.tabbar .lay-btn { color: var(--primary); }
+.tabbar .lay-btn.on { border-bottom-color: transparent; }
+.show-when-q-hidden { display: none; }
+.q-hidden .show-when-q-hidden { display: inline-block; }
+.candidate-ws { transition: grid-template-columns .15s; }
+.candidate-ws.q-hidden { grid-template-columns: 1fr; }
+.candidate-ws.q-hidden > #c-left { display: none; }
+.candidate-ws.out-hidden .proj-split, .candidate-ws.out-max .proj-split { grid-template-columns: 1fr; }
+.candidate-ws.out-hidden .proj-out { display: none; }
+.candidate-ws.out-max #c-proj { display: none; }
+.candidate-ws.out-hidden [data-pane="code"] .console-body { display: none; }
+.layout-bar { display: flex; gap: 6px; align-items: center; margin: -6px -6px 8px; }
+.layout-bar .btn { font-size: 12px; }
+.workspace.l-hidden { grid-template-columns: 1fr 330px; }
+.workspace.r-hidden { grid-template-columns: 380px 1fr; }
+.workspace.l-hidden.r-hidden { grid-template-columns: 1fr; max-width: none; }
+.workspace.l-hidden > #h-left, .workspace.r-hidden > #h-right { display: none; }
+.workspace.l-hidden.r-hidden #h-proj .proj { height: calc(100vh - 300px); }
+.workspace.l-hidden.r-hidden .live-editor .CodeMirror { min-height: calc(100vh - 420px); }
+.workspace.po-hidden #h-projout, .workspace.po-hidden #h-console .console-body { display: none; }
+.workspace.po-max #h-proj { display: none; }
+.workspace.po-max #h-projout .preview-frame { height: calc(100vh - 360px); }
+.float-video { position: fixed; left: 16px; bottom: 16px; width: 340px; z-index: 40; box-shadow: 0 20px 50px rgba(0,0,0,.35); cursor: grab; }
+.float-video .v-controls .faint { display: none; }
+.layout-bar .spacer { flex: 1; }
+.float-video { width: 280px; }

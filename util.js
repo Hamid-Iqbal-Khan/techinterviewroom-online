@@ -100,3 +100,55 @@ export function editor(host, opts = {}) {
 
 export const warningsText = W =>
   W === 0 ? 'Leaving the screen once ends the interview.' : `You get ${W === 1 ? 'one warning' : W === 2 ? 'two warnings' : W + ' warnings'}; leaving the screen a ${['', 'second', 'third', 'fourth'][W + 1 - 1] || (W + 1) + 'th'} time ends the interview.`;
+
+/**
+ * Show/hide/expand panels. Each flag (e.g. 'q-hidden') becomes a class on root and is remembered per device.
+ * Buttons with data-lay="flag" (or several flags, toggled together) switch them; data-on / data-off set
+ * their label for each state. exclusive: pairs of flags that cannot both be on. onChange runs after a change
+ * (to refresh editors).
+ */
+export function panelLayout(root, key, flags, { exclusive = [], onChange = () => {} } = {}) {
+  const state = Object.fromEntries(flags.map(f => [f, false]));
+  Object.assign(state, Object.fromEntries(Object.entries(store.get(key) || {}).filter(([f]) => f in state)));
+  const apply = () => {
+    for (const f of flags) root.classList.toggle(f, !!state[f]);
+    $$('[data-lay]').forEach(b => {
+      const on = b.dataset.lay.split(' ').every(f => state[f]);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      if (b.dataset.on) b.textContent = on ? b.dataset.on : b.dataset.off;
+    });
+    store.set(key, state);
+    onChange(state);
+  };
+  const set = (f, v) => {
+    state[f] = v;
+    if (v) for (const [a, b] of exclusive) { if (f === a) state[b] = false; if (f === b) state[a] = false; }
+  };
+  const bind = () => $$('[data-lay]').forEach(b => (b.onclick = () => {
+    const fs = b.dataset.lay.split(' ');
+    const allOn = fs.every(f => state[f]);
+    fs.forEach(f => set(f, !allOn));
+    apply();
+  }));
+  bind();
+  apply();
+  return { state, apply, rebind: () => { bind(); apply(); } };
+}
+
+/** Lets a fixed-position element be dragged around the window. */
+export function draggable(el) {
+  let start = null;
+  el.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    start = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!start) return;
+    const left = Math.min(window.innerWidth - el.offsetWidth - 8, Math.max(8, start.left + e.clientX - start.x));
+    const top = Math.min(window.innerHeight - el.offsetHeight - 8, Math.max(8, start.top + e.clientY - start.y));
+    Object.assign(el.style, { left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto' });
+  });
+  el.addEventListener('pointerup', () => (start = null));
+}

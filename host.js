@@ -3,7 +3,7 @@ import { byId, CODING_LANGUAGES, LANGUAGES } from './languages.js';
 import { outputToText } from './runner.js';
 import { SQL_QUESTIONS, SQL_SCHEMA_TEXT } from './sql-bank.js';
 import {
-  $, $$, app, clock, closeModal, debounce, duration, editor, esc, inviteUrl, md, modal, now, peerOptions, randomId,
+  $, $$, app, clock, closeModal, debounce, draggable, duration, editor, esc, inviteUrl, md, modal, now, panelLayout, peerOptions, randomId,
   requirePeer, store, tabs, toast, topbar,
 } from './util.js';
 import { acquire, attach, audioTrack, setOverlay, videoPanelHtml } from './media.js';
@@ -280,8 +280,8 @@ export function hostConsole(id) {
     topbar(`<span id="h-status" class="pill dark"></span><span id="h-timer" class="pill dark mono">0:00</span>
       <button id="h-end" class="btn small danger">End interview</button>`) +
     `<main class="workspace">
-      <section class="stack">
-        <div class="panel" style="padding:10px">
+      <section class="stack" id="h-left">
+        <div class="panel" style="padding:10px" id="h-videobox">
           ${external
             ? videoPanelHtml({ remoteLabel: `${esc(s.candidateName || 'Candidate')} · camera`, canToggleCamera: false, canToggleMic: false, selfView: false, cameraLabel: false, note: 'Talk on Teams / Zoom / Meet. This is a silent copy of the candidate\'s camera.' })
             : videoPanelHtml({ remoteLabel: esc(s.candidateName || 'Candidate'), canToggleCamera: false, canToggleMic: true, selfView: false, cameraLabel: false, note: 'Voice only from you: the candidate hears you but never sees you or themselves.' })}
@@ -303,6 +303,12 @@ export function hostConsole(id) {
       </section>
       <section class="stack">
         <div class="panel" id="h-center">
+          <div class="layout-bar">
+            <button class="btn small ghost" data-lay="l-hidden" data-on="⟩ Show plan" data-off="⟨ Hide plan" title="Hide the plan and invite column; the candidate's video floats">⟨ Hide plan</button>
+            <span class="spacer"></span>
+            <button class="btn small ghost" data-lay="l-hidden r-hidden" data-on="⤡ Exit focus" data-off="⤢ Focus" title="Hide both side columns">⤢ Focus</button>
+            <button class="btn small ghost" data-lay="r-hidden" data-on="Show integrity ⟨" data-off="Hide integrity ⟩" title="Hide the integrity, timeline and scorecard column">Hide integrity ⟩</button>
+          </div>
           <div class="row" style="justify-content:space-between"><div class="eyebrow" id="h-qlabel" style="margin:0">No question sent yet</div><span id="h-typing" class="faint"></span></div>
           <div class="question-title" id="h-qtitle">${s.plan.length ? 'Send the first question from your plan when the candidate has joined.' : 'No questions planned. Use + Add question to add one, then send it whenever you are ready.'}</div>
           <div class="tabbar">
@@ -310,11 +316,13 @@ export function hostConsole(id) {
           <div data-pane="code">
             <div class="row" style="margin:8px 0"><span class="pill neutral" id="h-lang">–</span><span class="faint" id="h-deadline"></span></div>
             <div class="live-editor" id="h-editor"></div>
-            <div class="console" id="h-console"><div class="console-head">Candidate's last run</div><pre id="h-output" class="console-body">Nothing run yet.</pre></div>
+            <div class="console" id="h-console"><div class="console-head"><span>Candidate's last run</span><button class="btn small ghost" data-lay="po-hidden" data-on="▴ Show" data-off="▾ Hide">▾ Hide</button></div><pre id="h-output" class="console-body">Nothing run yet.</pre></div>
           </div>
           <div data-pane="project" class="hidden">
             <div class="row" style="margin:8px 0;gap:8px"><span class="pill neutral" id="h-projkind">–</span><span class="faint" id="h-projinfo"></span><span class="spacer"></span>
               <label class="faint" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="h-projfollow" checked /> Follow candidate's file</label>
+              <button class="btn small ghost" data-lay="po-hidden" data-on="▸ Show output" data-off="▾ Hide output">▾ Hide output</button>
+              <button class="btn small ghost" data-lay="po-max" data-on="⤡ Restore" data-off="⤢ Expand output">⤢ Expand output</button>
               <button class="btn small primary" id="h-projrun">▶ Run preview</button><button class="btn small" id="h-projzip">⬇ Download .zip</button></div>
             <div id="h-proj" class="proj-host"></div>
             <div id="h-projout" style="margin-top:10px"></div>
@@ -334,7 +342,7 @@ export function hostConsole(id) {
           <details class="answer-ref hidden" id="h-ref"><summary>Reference answer and follow-ups (only you can see this)</summary><div class="md" id="h-refbody"></div></details>
         </div>
       </section>
-      <section class="stack">
+      <section class="stack" id="h-right">
         <div class="panel">
           <div class="eyebrow">Screen integrity · live</div>
           <div id="h-banner"></div>
@@ -365,6 +373,19 @@ export function hostConsole(id) {
     </main>`;
 
   const viewer = editor($('#h-editor'), { value: '', mode: 'text/x-java', readOnly: true });
+  // Side columns can be hidden; with the left one hidden, the candidate's video floats (draggable) so it stays in view
+  const videoBox = $('#h-videobox');
+  draggable(videoBox);
+  panelLayout($('main.workspace'), 'ipx:layout:host', ['l-hidden', 'r-hidden', 'po-hidden', 'po-max'], {
+    exclusive: [['po-hidden', 'po-max']],
+    onChange: st => {
+      const float = st['l-hidden'];
+      if (float && videoBox.parentElement !== document.body) { document.body.appendChild(videoBox); videoBox.classList.add('float-video'); }
+      if (!float && videoBox.parentElement === document.body) { videoBox.classList.remove('float-video'); videoBox.removeAttribute('style'); videoBox.style.padding = '10px'; $('#h-left').prepend(videoBox); }
+      $('#v-remote')?.play().catch(() => {});
+      setTimeout(() => { viewer.refresh(); pbViewer?.refresh(); projView?.refresh(); }, 0);
+    },
+  });
   const pbViewer = editor($('#h-pbeditor'), { value: '', mode: 'text/x-java', readOnly: true });
   let board = null;
   let projView = null;

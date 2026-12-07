@@ -6,7 +6,7 @@
 import { byId, CODING_LANGUAGES, LANGUAGES } from './languages.js';
 import { outputToText, runCode } from './runner.js';
 import {
-  $, $$, app, closeModal, debounce, duration, editor, esc, modal, now, peerOptions, randomId, requirePeer, store,
+  $, $$, app, closeModal, debounce, duration, editor, esc, modal, now, panelLayout, peerOptions, randomId, requirePeer, store,
   tabs, toast, topbar, warningsText,
 } from './util.js';
 import { acquire, acquireScreen, attach, audioTrack, cameraLive, monitorFace, replaceTracks, videoTrack } from './media.js';
@@ -388,7 +388,8 @@ export function candidateRoom(roomId) {
         ${external() ? '' : '<button class="btn small" id="v-mic" aria-pressed="true">🎙 Mic on</button><button class="btn small primary hidden" id="c-voicebtn">🔊 Play interviewer audio</button>'}
         <span id="c-conn" class="pill ok"><span class="dot live"></span>Connected</span>`) +
       `<main class="candidate-ws">
-        <section class="panel scroll">
+        <section class="panel scroll" id="c-left">
+          <div class="panel-head"><span class="eyebrow" style="margin:0">Question</span><button class="btn small ghost" data-lay="q-hidden" data-on="Show" data-off="⟨ Hide" title="Hide the question to give the editor more room">⟨ Hide</button></div>
           <div id="c-facewarn" class="banner warn hidden" style="margin:0 0 8px"></div>
           <div class="eyebrow" id="c-qlabel" style="margin-top:14px">Waiting</div>
           <div class="question-title" id="c-qtitle">Your interviewer will send the first question in a moment.</div>
@@ -398,7 +399,8 @@ export function candidateRoom(roomId) {
           <div style="margin-top:16px" class="row"><input id="c-reply" class="input" style="margin:0;flex:1" placeholder="Ask your interviewer a question" /><button id="c-replybtn" class="btn small">Send</button></div>
         </section>
         <section class="panel editor-wrap" id="c-right">
-          <div class="tabbar"><button data-tab="code" class="on">&lt;/&gt; Code</button><button data-tab="project" id="c-projtab" class="hidden">📁 Project</button><button data-tab="board">✏️ Whiteboard</button><button data-tab="notes">📝 Notes</button></div>
+          <div class="tabbar"><button class="lay-btn show-when-q-hidden" data-lay="q-hidden" data-on="☰ Question" data-off="☰ Question" title="Show the question">☰ Question</button><button data-tab="code" class="on">&lt;/&gt; Code</button><button data-tab="project" id="c-projtab" class="hidden">📁 Project</button><button data-tab="board">✏️ Whiteboard</button><button data-tab="notes">📝 Notes</button>
+            <span class="spacer"></span><button class="lay-btn" data-lay="q-hidden out-hidden" data-on="⤡ Exit focus" data-off="⤢ Focus on editor" title="Hide the question and the output">⤢ Focus on editor</button></div>
           <div data-pane="code" class="pane-fill">
             <div class="editor-head">
               <select id="c-lang" class="input" style="margin:0;width:auto;padding:6px 10px" aria-label="Language">${LANGUAGES.map(l => `<option value="${l.id}">${l.label}</option>`).join('')}</select>
@@ -408,11 +410,14 @@ export function candidateRoom(roomId) {
               <button id="c-done" class="btn small" disabled>Done with this question</button>
             </div>
             <div id="c-editor" class="pane-fill"></div>
-            <div class="console"><div class="console-head"><span>Output</span><button id="c-clear" class="btn small ghost">Clear</button></div><pre id="c-output" class="console-body">Run your code to see its output here.</pre></div>
+            <div class="console"><div class="console-head"><span>Output</span><span><button id="c-clear" class="btn small ghost">Clear</button> <button class="btn small ghost" data-lay="out-hidden" data-on="▴ Show" data-off="▾ Hide">▾ Hide</button></span></div><pre id="c-output" class="console-body">Run your code to see its output here.</pre></div>
           </div>
           <div data-pane="project" class="hidden pane-fill proj-pane">
             <div class="editor-head"><span class="pill neutral" id="c-projkind">Project</span><button id="c-projrun" class="btn small primary">▶ Run preview</button><span class="faint" id="c-projhint"></span>
-              <span class="spacer"></span><button id="c-projdone" class="btn small">Done with this question</button></div>
+              <span class="spacer"></span>
+              <button class="btn small ghost" data-lay="out-hidden" data-on="▸ Show output" data-off="▾ Hide output">▾ Hide output</button>
+              <button class="btn small ghost" data-lay="out-max" data-on="⤡ Restore" data-off="⤢ Expand output">⤢ Expand output</button>
+              <button id="c-projdone" class="btn small">Done with this question</button></div>
             <div class="proj-split">
               <div id="c-proj" class="proj-host pane-fill"></div>
               <div id="c-projout" class="proj-out"><p class="faint" style="padding:12px">Press ▶ Run preview to see your page here.</p></div>
@@ -427,6 +432,10 @@ export function candidateRoom(roomId) {
       </main>
       <video id="v-local" class="offscreen" autoplay playsinline muted aria-hidden="true"></video>
       <audio id="c-voice" autoplay></audio>`;
+    panelLayout($('.candidate-ws'), 'ipx:layout:candidate', ['q-hidden', 'out-hidden', 'out-max'], {
+      exclusive: [['out-hidden', 'out-max']],
+      onChange: () => setTimeout(() => { cm?.refresh(); proj?.refresh(); }, 0),
+    });
     cm = editor($('#c-editor'), {
       value: '', mode: 'text/plain', readOnly: 'nocursor',
       extraKeys: { Tab: c => c.replaceSelection('    '), 'Ctrl-Enter': () => run(), 'Cmd-Enter': () => run() },
