@@ -73,24 +73,77 @@ export function candidateRoom(roomId) {
 
   if (me.terminated) return showTerminated(me.terminatedReason);
   if (me.ended) return showEnded();
-  screen('🔌', 'Connecting to your interviewer…', 'This takes a few seconds. Keep this tab open.');
 
-  // ---- connection
+  // ---- connection: three steps, each with a time limit and a plain reason when it fails
+  //   1. reach the connection server (PeerJS broker)  2. find the interviewer's room  3. open the direct link
+  const ownsRoom = !!store.get('ipx:host:' + roomId);
+  let attempts = 0;
+  let connTimer = 0;
+  let stepTimer = 0;
+  let lastProblem = '';
+  let restarting = false;
+  const waiting = (icon, heading, body, problem = '') => {
+    if (me.started && conn?.open) return;
+    lastProblem = problem;
+    if (me.started) { setConn(heading, 'warn'); return; }
+    screen(icon, heading, `${body}${problem ? `<br/><br/><b>Still not working?</b> ${problem}` : ''}
+      <br/><br/><span class="faint" id="c-attempt">${attempts ? `Attempt ${attempts} · retrying automatically` : ''}</span>
+      <br/><button class="btn" id="c-retry" style="margin-top:10px">Try again now</button>`);
+    const b = $('#c-retry');
+    if (b) b.onclick = () => { attempts = 0; restart(); };
+  };
+  const OWN_ROOM = 'This browser created this room. Keep the interviewer tab open and open the candidate link in a <b>different tab, browser or device</b>; opening it in the interviewer tab closes the room.';
+  function restart() {
+    clearTimeout(connTimer);
+    clearTimeout(stepTimer);
+    try { peer?.destroy(); } catch { /* already gone */ }
+    connect();
+  }
   function connect() {
+    waiting('🔌', 'Connecting to your interviewer…', 'Reaching the connection server. This takes a few seconds; keep this tab open.');
     peer = new window.Peer(peerOptions());
-    peer.on('open', () => openConn());
+    clearTimeout(stepTimer);
+    stepTimer = setTimeout(() => {
+      if (!peer.open) waiting('🐢', 'The connection server is slow to respond', 'The free server that introduces the two browsers is taking longer than usual. This page keeps trying.',
+        'Check your internet connection, turn off any VPN or ad blocker for this site, or try another network (for example a phone hotspot).');
+    }, 12_000);
+    peer.on('open', () => { clearTimeout(stepTimer); openConn(); });
     peer.on('error', err => {
       if (err.type === 'peer-unavailable') {
-        if (!me.started) screen('🕓', 'The interview room is not open yet', 'Your interviewer has not opened the room, or the link is wrong. This page keeps trying every few seconds.');
+        attempts++;
+        waiting('🕓', 'The interview room is not open yet', 'Your interviewer\'s room is not online right now. It is online only while the interviewer keeps the room\'s tab open. This page keeps trying every few seconds.',
+          ownsRoom ? OWN_ROOM : 'Ask your interviewer to open the room (Live → their room) and keep that tab open, and check that the link is complete (it ends with #join=…).');
         setTimeout(openConn, 4000);
-      } else if (['network', 'server-error', 'socket-error'].includes(err.type)) setConn('Reconnecting…', 'warn');
+      } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) {
+        waiting('📡', 'Cannot reach the connection server', 'The connection to the server that introduces the two browsers dropped. Retrying…',
+          'Check your internet connection, or turn off a VPN, firewall or ad blocker that may block peerjs.com.');
+        if (!restarting) { restarting = true; setTimeout(() => { restarting = false; restart(); }, 5000); }
+      } else if (err.type === 'browser-incompatible') {
+        screen('🧭', 'This browser cannot join', 'Please open the link in the latest Chrome, Edge, Firefox or Safari.');
+      }
     });
     peer.on('disconnected', () => { if (!peer.destroyed) setTimeout(() => peer.reconnect(), 2000); });
   }
   function openConn() {
-    if (me.terminated || me.ended) return;
+    if (me.terminated || me.ended || !peer || peer.destroyed || !peer.open) return;
+    if (!me.started) waiting('🤝', 'Connecting to your interviewer…', 'Found the connection server; opening a direct link to your interviewer\'s room.', lastProblem);
     const c = peer.connect(roomId, { reliable: true });
+    // The room answers within a second or two; no answer means it is offline or the networks cannot reach each other
+    clearTimeout(connTimer);
+    connTimer = setTimeout(() => {
+      if (c.open) return;
+      attempts++;
+      try { c.close(); } catch { /* ignore */ }
+      waiting('🧱', 'Cannot reach the interviewer yet', 'The room did not answer. This page keeps trying.',
+        ownsRoom ? OWN_ROOM : attempts >= 2
+          ? 'If the interviewer has the room open, a firewall or mobile network may be blocking direct connections: try another network (home Wi-Fi or a phone hotspot), turn off VPN, or use a different browser. Tell your interviewer what this page says.'
+          : '');
+      setTimeout(openConn, 3000);
+    }, 15_000);
     c.on('open', () => {
+      clearTimeout(connTimer);
+      attempts = 0;
+      lastProblem = '';
       conn = c;
       setConn('Connected', 'ok');
       c.send({ t: 'knock', key: me.key });

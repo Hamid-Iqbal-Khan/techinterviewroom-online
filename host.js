@@ -290,7 +290,8 @@ export function hostConsole(id) {
           <div class="eyebrow">Invite the candidate</div>
           <h3>${esc(s.title)}</h3>
           <div class="invite"><code class="mono" id="h-link">${esc(inviteUrl(id))}</code><button id="h-copy" class="btn small primary">Copy</button></div>
-          <p class="faint">Keep this tab open during the interview; the room lives in it.</p>
+          <div class="room-online" id="h-online"><span class="dot"></span><span>Connecting the room…</span></div>
+          <p class="faint">Keep this tab open during the interview: the room lives in it. Send the link to the candidate; don't open it in this tab (use another tab or device to test).</p>
         </div>
         <div class="panel">
           <div class="row" style="justify-content:space-between"><h3 style="margin:0">Question plan</h3><button id="h-add" class="btn small">+ Add question</button></div>
@@ -847,13 +848,25 @@ export function hostConsole(id) {
   }
 
   let peer;
+  const roomOnline = (state, text) => {
+    const el = $('#h-online');
+    if (!el) return;
+    el.className = 'room-online ' + state;
+    el.lastElementChild.textContent = text;
+  };
+  let onlineTimer = 0;
   function connectPeer(attempt = 0) {
     peer = new window.Peer(id, peerOptions());
-    peer.on('open', () => renderStatus());
+    roomOnline('', 'Connecting the room…');
+    clearTimeout(onlineTimer);
+    onlineTimer = setTimeout(() => { if (!peer.open) roomOnline('warn', 'The connection server is slow; the candidate cannot join until the room is online. Still trying… (check VPN / firewall / ad blocker)'); }, 12_000);
+    peer.on('open', () => { clearTimeout(onlineTimer); roomOnline('ok', 'Room online: the candidate can join now'); renderStatus(); });
+    peer.on('disconnected', () => roomOnline('warn', 'Room offline: reconnecting to the connection server…'));
     peer.on('connection', onConnection);
     peer.on('call', onCall);
     peer.on('error', err => {
       if (err.type === 'unavailable-id' && attempt < 10) {
+        roomOnline('warn', 'This room is still open in another tab or was just closed; taking it over in a few seconds…');
         peer.destroy();
         setTimeout(() => connectPeer(attempt + 1), 3000);
       } else if (['network', 'server-error', 'socket-error'].includes(err.type)) toast('Connection to the broker was lost; reconnecting…');

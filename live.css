@@ -366,3 +366,8 @@ textarea.input { resize: vertical; min-height: 90px; }
 .float-video .v-controls .faint { display: none; }
 .layout-bar .spacer { flex: 1; }
 .float-video { width: 280px; }
+
+.room-online { display: flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 700; margin: 10px 0 4px; color: var(--muted); }
+.room-online .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
+.room-online.ok { color: var(--success); } .room-online.ok .dot { background: var(--success); box-shadow: 0 0 0 4px var(--success-soft); }
+.room-online.warn { color: var(--warning); } .room-online.warn .dot { background: var(--warning); }
