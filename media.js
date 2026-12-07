@@ -169,3 +169,32 @@ export function monitorFace(video, onState, { everyMs = 1500, confirmSamples = 3
     .catch(() => onState('unavailable', 0));
   return () => { stopped = true; clearTimeout(timer); };
 }
+
+/**
+ * What this device and browser can do. Phones and tablets cannot share their screen from a browser, and
+ * iPhone Safari cannot put a web page in full screen; the room adapts instead of refusing them.
+ */
+export function deviceInfo() {
+  const ua = navigator.userAgent || '';
+  const iPad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const iPhone = /iPhone|iPod/.test(ua);
+  const android = /Android/.test(ua);
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const phone = iPhone || (android && /Mobile/.test(ua)) || (navigator.userAgentData?.mobile && !iPad);
+  const tablet = !phone && (iPad || android || (coarse && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) >= 600));
+  const kind = phone ? 'phone' : tablet ? 'tablet' : 'computer';
+  const os = iPhone ? 'iPhone' : iPad ? 'iPad' : android ? 'Android' : /CrOS/.test(ua) ? 'ChromeOS' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  const browser = /EdgA?\/|EdgiOS/.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /OPR\/|OPT\//.test(ua) ? 'Opera'
+    : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'a browser';
+  const el = document.documentElement;
+  return {
+    kind, os, browser,
+    label: `${os ? os + ' ' : ''}${kind === 'computer' ? 'computer' : kind} · ${browser}`.replace('iPhone phone', 'iPhone').replace('iPad tablet', 'iPad'),
+    touch: coarse || navigator.maxTouchPoints > 0,
+    canShareScreen: kind === 'computer' && !!navigator.mediaDevices?.getDisplayMedia,
+    canFullscreen: !iPhone && !!(el.requestFullscreen || el.webkitRequestFullscreen),
+    webrtc: typeof RTCPeerConnection !== 'undefined' && !!navigator.mediaDevices?.getUserMedia,
+    // Links opened inside social apps use a cut-down browser that often has no camera or WebRTC
+    inApp: /FBAN|FBAV|Instagram|Line\/|LinkedInApp|Snapchat|MicroMessenger|; wv\)/.test(ua),
+  };
+}

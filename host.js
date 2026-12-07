@@ -464,7 +464,7 @@ export function hostConsole(id) {
     const faceText = { ok: '✓ Yes', none: '✗ No face', multiple: '⚠ 2+ faces', unavailable: 'n/a' }[live.face] || '–';
     $('#h-face').textContent = online ? faceText : '–';
     if ($('#h-scr')) {
-      $('#h-scr').textContent = !online || live.screen === undefined ? '–' : live.screen ? '✓ Sharing' : '✗ Stopped';
+      $('#h-scr').textContent = s.device && !s.device.canShareScreen ? `n/a (${s.device.kind})` : !online || live.screen === undefined ? '–' : live.screen ? '✓ Sharing' : '✗ Stopped';
       $('#h-scr').style.color = online && live.screen === false ? 'var(--danger)' : online && live.screen ? 'var(--success)' : '';
     }
     $('#h-face').style.color = !online ? '' : live.face === 'ok' ? 'var(--success)' : live.face === 'none' || live.face === 'multiple' ? 'var(--danger)' : '';
@@ -663,7 +663,8 @@ export function hostConsole(id) {
     call.answer(localStream || undefined);
     call.on('stream', remote => {
       attach($('#v-remote'), remote);
-      setOverlay('remote', null);
+      // A voice-only call means the candidate has not got a camera on yet
+      setOverlay('remote', remote.getVideoTracks().length ? null : 'Waiting for the candidate to turn on a camera…');
     });
     call.on('close', () => { if (mediaCall === call) { mediaCall = null; setOverlay('remote', 'Candidate video disconnected'); } });
   }
@@ -714,6 +715,18 @@ export function hostConsole(id) {
       s.violations = Math.max(s.violations, Number(msg.violations) || 0);
       saveNow();
       log(rejoin ? `${s.candidateName} reconnected` : `${s.candidateName} joined and started the interview`, 'good');
+      const d = msg.device && typeof msg.device === 'object' ? msg.device : null;
+      if (d) {
+        const kind = ['phone', 'tablet', 'computer'].includes(d.kind) ? d.kind : 'device';
+        s.device = { label: String(d.label || kind).slice(0, 80), kind, canShareScreen: !!d.canShareScreen, canFullscreen: !!d.canFullscreen };
+        if (!rejoin || live.deviceLabel !== s.device.label) {
+          log(`Candidate device: ${s.device.label}`);
+          if (s.rules.screenShare && !s.device.canShareScreen) log(`Screen sharing is not possible on a ${kind} browser, so that rule is skipped for this candidate; the other rules still apply`, 'warn');
+          if (s.rules.fullscreen && !s.device.canFullscreen) log('This browser cannot use full screen (iPhone Safari); switching apps or tabs is still detected', 'warn');
+        }
+        live.deviceLabel = s.device.label;
+        saveNow();
+      }
       c.send({ t: 'welcome', violations: s.violations, rules: s.rules, whiteboard: s.whiteboard });
       c.send({ t: 'media', cam: false, mic: micOn && !!audioTrack(localStream) });
       setOverlay('remote', 'Connecting video…');
@@ -789,9 +802,11 @@ export function hostConsole(id) {
         break;
       case 'camera': {
         const on = !!msg.on;
-        if (live.camera !== null && live.camera !== on) log(on ? 'Candidate camera is back on' : `Candidate camera turned off: ${String(msg.reason || 'unknown reason').slice(0, 120)}`, on ? 'good' : 'bad');
+        const why = String(msg.reason || 'unknown reason').slice(0, 160);
+        if (!on && live.camera !== false) log(/no camera is connected/.test(why) ? `Candidate has no camera on yet: ${why}` : `Candidate camera turned off: ${why}`, 'bad');
+        if (on && live.camera === false) log('Candidate camera is on; the interview continues', 'good');
         live.camera = on;
-        setOverlay('remote', on ? null : 'Candidate camera is off');
+        setOverlay('remote', on ? null : /no camera is connected/.test(why) ? 'Waiting for the candidate to turn on a camera…' : 'Candidate camera is off');
         renderStatus();
         break;
       }
