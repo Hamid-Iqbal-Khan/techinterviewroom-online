@@ -70,22 +70,21 @@ export function md(src) {
   return out.join('');
 }
 
-// PeerJS uses its free public broker by default. ?peerHost=localhost&peerPort=9000 points at a self-hosted one.
+// Connection relays: by default several public ones at once (see signal.js). For tests or a self-hosted setup,
+// ?relay=mqtt:ws://host:port/path (repeatable) replaces them; ?peerHost=…&peerPort=… adds a PeerJS server.
 export function peerOptions() {
   const p = new URLSearchParams(location.search);
-  const o = { debug: Number(p.get('peerDebug') || 0) };
+  const relays = p.getAll('relay').filter(r => /^(mqtt|peerjs):wss?:\/\//.test(r));
   if (p.get('peerHost')) {
-    o.host = p.get('peerHost');
-    o.port = Number(p.get('peerPort') || 443);
-    o.path = p.get('peerPath') || '/';
-    o.secure = p.get('peerSecure') !== 'false';
+    const secure = p.get('peerSecure') !== 'false';
+    relays.push(`peerjs:${secure ? 'wss' : 'ws'}://${p.get('peerHost')}:${p.get('peerPort') || 443}${(p.get('peerPath') || '/').replace(/\/$/, '')}/peerjs`);
   }
-  return o;
+  return relays.length ? { relays } : {};
 }
 export function requirePeer() {
-  if (typeof window.Peer === 'function') return true;
-  app().innerHTML = topbar() + `<div class="center-screen"><div class="card narrow"><h2>Could not load the connection library</h2>
-    <p class="muted">Reload the page. If it keeps happening, check that an ad blocker is not blocking this site or peerjs.com.</p></div></div>`;
+  if (typeof RTCPeerConnection === 'function' && window.crypto?.subtle) return true;
+  app().innerHTML = topbar() + `<div class="center-screen"><div class="card narrow"><h2>This browser cannot join a live interview</h2>
+    <p class="muted">Open the link in the latest Chrome, Safari, Edge, Firefox or Samsung Internet (on a phone, tablet or computer), over https.</p></div></div>`;
   return false;
 }
 export const inviteUrl = id => `${location.origin}${location.pathname}${location.search}#join=${id}`;

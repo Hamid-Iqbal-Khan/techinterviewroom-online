@@ -11,6 +11,7 @@ import {
 } from './util.js';
 import { acquire, acquireScreen, attach, audioTrack, cameraLive, deviceInfo, monitorFace, replaceTracks, videoTrack } from './media.js';
 import { templateOf } from './project-templates.js';
+import { RoomPeer } from './signal.js';
 import { analyzeSpring, cloneFiles, MAX_PROJECT_BYTES, previewPane, ProjectEditor, projectSize, springReportHtml } from './project.js';
 import { Whiteboard } from './whiteboard.js';
 
@@ -111,12 +112,12 @@ export function candidateRoom(roomId) {
     connect();
   }
   function connect() {
-    waiting('🔌', 'Connecting to your interviewer…', 'Reaching the connection server. This takes a few seconds; keep this tab open.');
-    peer = new window.Peer(peerOptions());
+    waiting('🔌', 'Connecting to your interviewer…', 'Reaching the connection servers. This takes a second; keep this tab open.');
+    peer = new RoomPeer(null, { ...peerOptions(), room: roomId });
     clearTimeout(stepTimer);
     stepTimer = setTimeout(() => {
-      if (!peer.open) waiting('🐢', 'The connection server is slow to respond', 'The free server that introduces the two browsers is taking longer than usual. This page keeps trying.',
-        'Check your internet connection, turn off any VPN or ad blocker for this site, or try another network (for example a phone hotspot).');
+      if (!peer.open) waiting('📡', 'Cannot reach any connection server', 'None of the servers that introduce the two browsers answered. This page keeps trying all of them.',
+        'This network may be blocking them (common on company laptops and office Wi-Fi). Try a personal device, home Wi-Fi or a phone hotspot, and turn off any VPN or ad blocker for this site.');
     }, 12_000);
     peer.on('open', () => { clearTimeout(stepTimer); openConn(); });
     peer.on('error', err => {

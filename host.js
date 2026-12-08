@@ -8,6 +8,7 @@ import {
 } from './util.js';
 import { acquire, attach, audioTrack, setOverlay, videoPanelHtml } from './media.js';
 import { PROJECT_QUESTIONS, TEMPLATES, templateOf } from './project-templates.js';
+import { RoomPeer } from './signal.js';
 import { analyzeSpring, cloneFiles, downloadProject, previewPane, ProjectEditor, projectFolderName, springReportHtml } from './project.js';
 import { Whiteboard } from './whiteboard.js';
 
@@ -871,10 +872,10 @@ export function hostConsole(id) {
   };
   let onlineTimer = 0;
   function connectPeer(attempt = 0) {
-    peer = new window.Peer(id, peerOptions());
+    peer = new RoomPeer(id, peerOptions());
     roomOnline('', 'Connecting the room…');
     clearTimeout(onlineTimer);
-    onlineTimer = setTimeout(() => { if (!peer.open) roomOnline('warn', 'The connection server is slow; the candidate cannot join until the room is online. Still trying… (check VPN / firewall / ad blocker)'); }, 12_000);
+    onlineTimer = setTimeout(() => { if (!peer.open) roomOnline('warn', 'No connection server is reachable from this network, so the candidate cannot join yet. Still trying… (company networks, VPNs and ad blockers can block them; try a personal device or hotspot)'); }, 10_000);
     peer.on('open', () => { clearTimeout(onlineTimer); roomOnline('ok', 'Room online: the candidate can join now'); renderStatus(); });
     peer.on('disconnected', () => roomOnline('warn', 'Room offline: reconnecting to the connection server…'));
     peer.on('connection', onConnection);
